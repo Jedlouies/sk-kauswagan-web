@@ -1,0 +1,85 @@
+/* SK Desk form controls and browser-native select/datalist surfaces use a light palette. */
+:where(input, select, textarea) {
+  color-scheme: light;
+}
+
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  min-height: 36px;
+  border-color: #cbd5e1;
+  border-radius: 8px;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  font-size: 12px;
+}
+
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):focus {
+  border-color: #0ea5e9;
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(224 242 254);
+}
+
+:where(input[list], input[role='combobox'], select) {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+select option,
+datalist option {
+  color-scheme: light;
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+:where(select) option:checked {
+  background-color: #e0f2fe;
+  color: #0c4a6e;
+}
+
+/* Custom autocomplete panels use the same palette as the active app theme. */
+.skdesk-dropdown-panel {
+  color-scheme: light !important;
+  background: #ffffff !important;
+  color: #1e293b !important;
+}
+
+.skdesk-dropdown-option {
+  color-scheme: light !important;
+  background: #ffffff;
+  color: #1e293b;
+}
+
+.skdesk-dropdown-option:hover,
+.skdesk-dropdown-option:focus-visible {
+  background: #f0f9ff;
+}
+
+.sk-dark-mode :where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  color-scheme: dark !important;
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #475569 !important;
+}
+
+.sk-dark-mode select option,
+.sk-dark-mode datalist option {
+  color-scheme: dark;
+  background-color: #0f172a;
+  color: #e2e8f0;
+}
+
+.sk-dark-mode .skdesk-dropdown-panel {
+  color-scheme: dark !important;
+  background: #1e293b !important;
+  color: #e2e8f0 !important;
+}
+
+.sk-dark-mode .skdesk-dropdown-option {
+  color-scheme: dark !important;
+  background: #1e293b !important;
+  color: #e2e8f0 !important;
+}
+
+.sk-dark-mode .skdesk-dropdown-option:hover,
+.sk-dark-mode .skdesk-dropdown-option:focus-visible {
+  background: #334155 !important;
+}

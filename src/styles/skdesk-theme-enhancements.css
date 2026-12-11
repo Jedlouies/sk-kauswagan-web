@@ -1,0 +1,480 @@
+/* Kauswagan SK Desk visual theme enhancement.
+   Imported by AppHeaderActions so the persisted theme toggle is available app-wide. */
+
+html:not(.sk-dark-mode) body {
+  background-color: #f4f8ff;
+}
+
+html:not(.sk-dark-mode) .sk-system-workspace {
+  background-color: #f4f8ff !important;
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgba(56, 189, 248, .18) 0%, transparent 34%),
+    radial-gradient(ellipse at 96% 8%, rgba(129, 140, 248, .16) 0%, transparent 32%),
+    linear-gradient(135deg, #f8fbff 0%, #eff6ff 46%, #f5f3ff 100%) !important;
+}
+
+html:not(.sk-dark-mode) .sk-system-workspace > aside {
+  background-color: #eff6ff !important;
+  background-image:
+    radial-gradient(ellipse at 12% 0%, rgba(56, 189, 248, .28) 0%, transparent 38%),
+    radial-gradient(ellipse at 95% 90%, rgba(129, 140, 248, .22) 0%, transparent 42%),
+    linear-gradient(160deg, #d8f0ff 0%, #f7fbff 34%, #ffffff 62%, #e9eaff 100%) !important;
+  border-color: #bfdbfe !important;
+}
+
+html:not(.sk-dark-mode) .sk-system-workspace > aside > div:first-child {
+  background-color: #dbeafe !important;
+  background-image:
+    linear-gradient(112deg, rgba(125, 211, 252, .96) 0%, rgba(186, 230, 253, .94) 34%, rgba(199, 210, 254, .94) 72%, rgba(221, 214, 254, .96) 100%),
+    radial-gradient(circle at 90% 10%, rgba(255,255,255,.9), transparent 38%) !important;
+  border-color: #93c5fd !important;
+}
+
+html:not(.sk-dark-mode) .sk-system-workspace > div > header {
+  background-color: #eff6ff !important;
+  background-image:
+    radial-gradient(ellipse at 80% -40%, rgba(129, 140, 248, .28) 0%, transparent 42%),
+    linear-gradient(105deg, #ffffff 0%, #e0f2fe 38%, #dbeafe 68%, #ede9fe 100%) !important;
+  border-color: #bfdbfe !important;
+}
+
+html:not(.sk-dark-mode) .sk-system-workspace main {
+  background-color: #f8fbff !important;
+  background-image:
+    radial-gradient(ellipse at 5% 0%, rgba(125, 211, 252, .13) 0%, transparent 34%),
+    radial-gradient(ellipse at 100% 8%, rgba(196, 181, 253, .13) 0%, transparent 34%),
+    linear-gradient(145deg, #f8fbff 0%, #f1f7ff 54%, #f8f7ff 100%) !important;
+}
+
+html:not(.sk-dark-mode) .sk-system-workspace aside nav button[class*="from-sky-200"] {
+  background-image:
+    linear-gradient(105deg, #bae6fd 0%, #dbeafe 52%, #ddd6fe 100%) !important;
+  border-color: #7dd3fc !important;
+  box-shadow: 0 8px 22px rgba(37, 99, 235, .12) !important;
+}
+
+.sk-theme-toggle {
+  position: relative;
+  overflow: hidden;
+}
+
+.sk-theme-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255,255,255,.52), transparent 58%);
+  opacity: .75;
+}
+
+.sk-load-confirm-overlay {
+  backdrop-filter: blur(3px);
+}
+
+.sk-load-confirm-modal {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(186, 230, 253, .18), transparent 42%),
+    linear-gradient(145deg, #ffffff 0%, #ffffff 68%, #f7fbff 100%) !important;
+  border-color: #dbeafe !important;
+  box-shadow: 0 28px 80px rgba(15, 23, 42, .28), 0 8px 24px rgba(37, 99, 235, .10) !important;
+}
+
+.sk-load-confirm-icon {
+  color: #0369a1;
+  background: linear-gradient(140deg, #bae6fd 0%, #dbeafe 55%, #ddd6fe 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 4px 12px rgba(37,99,235,.12);
+}
+
+.sk-load-confirm-primary {
+  background-image: linear-gradient(105deg, #0369a1 0%, #0284c7 48%, #4f46e5 100%);
+  box-shadow: 0 6px 16px rgba(2, 132, 199, .24);
+}
+
+.sk-load-confirm-primary:hover:not(:disabled) {
+  background-image: linear-gradient(105deg, #075985 0%, #0369a1 48%, #4338ca 100%);
+  box-shadow: 0 8px 20px rgba(2, 132, 199, .30);
+  transform: translateY(-1px);
+}
+
+/* Dark appearance: deep navy surfaces with controlled cyan/indigo highlights. */
+html.sk-dark-mode,
+html.sk-dark-mode body {
+  color-scheme: dark;
+  background: #080f1d !important;
+  color: #e2e8f0 !important;
+}
+
+html.sk-dark-mode .sk-system-workspace {
+  background-color: #080f1d !important;
+  background-image:
+    radial-gradient(ellipse at 0% 0%, rgba(8, 145, 178, .18) 0%, transparent 36%),
+    radial-gradient(ellipse at 100% 0%, rgba(79, 70, 229, .16) 0%, transparent 34%),
+    linear-gradient(135deg, #0b1424 0%, #101a2e 52%, #15152e 100%) !important;
+  color: #e2e8f0 !important;
+}
+
+html.sk-dark-mode .sk-system-workspace > aside {
+  background-color: #0f1b30 !important;
+  background-image:
+    radial-gradient(ellipse at 10% 0%, rgba(8, 145, 178, .22) 0%, transparent 40%),
+    radial-gradient(ellipse at 95% 100%, rgba(99, 102, 241, .20) 0%, transparent 42%),
+    linear-gradient(160deg, #10263c 0%, #101a2d 46%, #17172f 100%) !important;
+  border-color: #263c58 !important;
+}
+
+html.sk-dark-mode .sk-system-workspace > aside > div:first-child {
+  background-color: #12314a !important;
+  background-image:
+    linear-gradient(112deg, #0e7490 0%, #155e75 35%, #3730a3 74%, #4c1d95 100%) !important;
+  border-color: #25627d !important;
+}
+
+html.sk-dark-mode .sk-system-workspace > div > header {
+  background-color: #101c31 !important;
+  background-image:
+    radial-gradient(ellipse at 90% -50%, rgba(99, 102, 241, .28) 0%, transparent 44%),
+    linear-gradient(105deg, #101c31 0%, #123047 46%, #25204a 100%) !important;
+  border-color: #263c58 !important;
+}
+
+html.sk-dark-mode .sk-system-workspace main {
+  background-color: #0b1424 !important;
+  background-image:
+    radial-gradient(ellipse at 5% 0%, rgba(8, 145, 178, .10) 0%, transparent 36%),
+    radial-gradient(ellipse at 100% 12%, rgba(99, 102, 241, .10) 0%, transparent 38%),
+    linear-gradient(145deg, #0b1424 0%, #101a2d 58%, #111529 100%) !important;
+}
+
+html.sk-dark-mode .sk-system-workspace aside nav button[class*="from-sky-200"] {
+  background-image: linear-gradient(105deg, #155e75 0%, #164e63 52%, #3730a3 100%) !important;
+  border-color: #22d3ee !important;
+  color: #ecfeff !important;
+  box-shadow: 0 8px 22px rgba(8, 145, 178, .18) !important;
+}
+
+html.sk-dark-mode .sk-theme-toggle {
+  border-color: #3b526f !important;
+  background-image: linear-gradient(135deg, #1e293b 0%, #243b55 55%, #312e61 100%) !important;
+  color: #fef08a !important;
+}
+
+html.sk-dark-mode .sk-load-confirm-modal {
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(8, 145, 178, .16), transparent 42%),
+    linear-gradient(145deg, #172337 0%, #111c2f 70%, #171a35 100%) !important;
+  border-color: #3b526f !important;
+  color: #e2e8f0 !important;
+}
+
+html.sk-dark-mode .sk-load-confirm-modal :is(h3, strong) {
+  color: #f8fafc !important;
+}
+
+html.sk-dark-mode .sk-load-confirm-modal p {
+  color: #cbd5e1 !important;
+}
+
+html.sk-dark-mode .sk-load-confirm-modal button:not(.sk-load-confirm-primary) {
+  background-color: #1e293b !important;
+  border-color: #475569 !important;
+  color: #e2e8f0 !important;
+}
+
+html.sk-dark-mode .sk-load-confirm-modal button:not(.sk-load-confirm-primary):hover {
+  background-color: #334155 !important;
+}
+
+html.sk-dark-mode .sk-load-confirm-icon {
+  color: #bae6fd !important;
+  background-image: linear-gradient(140deg, #164e63 0%, #1e3a8a 58%, #4c1d95 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 4px 12px rgba(8,145,178,.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-theme-toggle,
+  .sk-load-confirm-primary {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+
+/* Shared floating hover treatment for module section tabs (light + dark). */
+.sk-page-tabs {
+  position: relative;
+  isolation: isolate;
+}
+
+.sk-page-tab {
+  position: relative;
+  transform: translateY(0) scale(1);
+  transform-origin: center;
+  transition:
+    transform 180ms cubic-bezier(.2,.8,.2,1),
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease,
+    filter 180ms ease;
+  will-change: transform;
+}
+
+.sk-page-tab:hover:not(:disabled) {
+  z-index: 2;
+  transform: translateY(-3px);
+  box-shadow:
+    0 9px 18px rgba(15, 23, 42, .13),
+    0 2px 5px rgba(15, 23, 42, .08);
+  filter: saturate(1.08);
+}
+
+.sk-page-tab[data-active="true"] {
+  background-image: linear-gradient(110deg, #0369a1 0%, #0284c7 54%, #4f46e5 100%);
+  border: 1px solid rgba(56, 189, 248, .52);
+  box-shadow: 0 3px 8px rgba(2, 132, 199, .20);
+}
+
+.sk-page-tab[data-active="true"]:hover:not(:disabled) {
+  box-shadow:
+    0 11px 22px rgba(2, 132, 199, .25),
+    0 3px 8px rgba(79, 70, 229, .16);
+}
+
+.sk-page-tab:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 3px;
+  z-index: 3;
+}
+
+html.sk-dark-mode .sk-page-tabs {
+  border-color: #334155 !important;
+}
+
+html.sk-dark-mode .sk-page-tab[data-active="false"] {
+  color: #cbd5e1 !important;
+  background-image: linear-gradient(135deg, #1e293b 0%, #243449 58%, #252449 100%) !important;
+  border-color: #475569 !important;
+}
+
+html.sk-dark-mode .sk-page-tab[data-active="false"]:hover:not(:disabled) {
+  color: #f8fafc !important;
+  background-image: linear-gradient(115deg, #263c52 0%, #263d5b 52%, #37336b 100%) !important;
+  border-color: #38bdf8 !important;
+  box-shadow:
+    0 10px 20px rgba(0, 0, 0, .35),
+    0 0 0 1px rgba(56, 189, 248, .10);
+}
+
+html.sk-dark-mode .sk-page-tab[data-active="true"] {
+  color: #ffffff !important;
+  background-image: linear-gradient(110deg, #0e7490 0%, #0369a1 48%, #4338ca 100%) !important;
+  border-color: #38bdf8 !important;
+}
+
+html.sk-dark-mode .sk-page-tab[data-active="true"]:hover:not(:disabled) {
+  box-shadow:
+    0 11px 24px rgba(8, 145, 178, .24),
+    0 0 0 1px rgba(103, 232, 249, .16);
+}
+
+/* Existing USERS strip: drag horizontally with a mouse or touch gesture. */
+.sk-sidebar-presence-list {
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sk-sidebar-presence-list:active,
+.sk-sidebar-presence-list.sk-presence-grab-active {
+  cursor: grabbing;
+  scroll-behavior: auto;
+}
+
+.sk-sidebar-presence-list.sk-presence-grab-active {
+  scroll-snap-type: none !important;
+}
+
+.sk-sidebar-presence-user {
+  transition: transform 160ms ease, filter 160ms ease;
+}
+
+.sk-sidebar-presence-user:hover {
+  transform: translateY(-2px);
+  filter: drop-shadow(0 5px 8px rgba(15, 23, 42, .16));
+}
+
+.sk-sidebar-presence-avatar {
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.sk-sidebar-presence-user:hover .sk-sidebar-presence-avatar {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, .18);
+}
+
+html.sk-dark-mode .sk-sidebar-presence-user:hover {
+  filter: drop-shadow(0 5px 9px rgba(0, 0, 0, .45));
+}
+
+html.sk-dark-mode .sk-sidebar-presence-user:hover .sk-sidebar-presence-avatar {
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, .22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-page-tab,
+  .sk-sidebar-presence-user,
+  .sk-sidebar-presence-avatar {
+    transition: none !important;
+  }
+
+  .sk-page-tab:hover:not(:disabled),
+  .sk-sidebar-presence-user:hover,
+  .sk-sidebar-presence-user:hover .sk-sidebar-presence-avatar {
+    transform: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   System-wide gradient language: shared surfaces, cards, controls and states.
+   Keep document-paper and print output strictly white/unchanged.
+   -------------------------------------------------------------------------- */
+
+html:not(.sk-dark-mode) .sk-system-workspace main {
+  background-image:
+    radial-gradient(ellipse at 4% 2%, rgba(56, 189, 248, .17) 0%, transparent 30%),
+    radial-gradient(ellipse at 96% 5%, rgba(129, 140, 248, .15) 0%, transparent 32%),
+    linear-gradient(145deg, #f7fbff 0%, #edf5ff 48%, #f5f2ff 100%) !important;
+}
+
+/* Give common white panels a soft blue-to-violet surface rather than flat gray. */
+html:not(.sk-dark-mode) .sk-system-workspace main .bg-white:not(.sk-document-paper):not(.sk-document-paper *),
+html:not(.sk-dark-mode) .sk-system-workspace main [class~="bg-white/80"]:not(.sk-document-paper):not(.sk-document-paper *) {
+  background-color: #ffffff !important;
+  background-image:
+    radial-gradient(ellipse at 100% 0%, rgba(191, 219, 254, .24) 0%, transparent 42%),
+    linear-gradient(145deg, rgba(255,255,255,.99) 0%, rgba(248,251,255,.98) 62%, rgba(245,243,255,.94) 100%) !important;
+  border-color: #dbeafe;
+}
+
+/* Consistent section headers and form group surfaces used across modules. */
+html:not(.sk-dark-mode) .sk-system-workspace main :is(
+  .bg-slate-50,
+  .bg-slate-50\/50,
+  .bg-slate-50\/60,
+  .bg-slate-50\/70,
+  .bg-slate-50\/80
+):not(.sk-document-paper):not(.sk-document-paper *) {
+  background-image: linear-gradient(115deg, rgba(224,242,254,.78) 0%, rgba(239,246,255,.72) 52%, rgba(237,233,254,.68) 100%);
+}
+
+/* Shared primary actions: blue/cyan into indigo, with a subtle elevated finish. */
+.sk-system-workspace main button[class~="bg-sky-700"],
+.sk-system-workspace main button[class~="bg-sky-600"],
+.sk-system-workspace main button[class~="bg-blue-600"] {
+  background-image: linear-gradient(105deg, #0369a1 0%, #0284c7 48%, #4f46e5 100%);
+  border-color: rgba(56, 189, 248, .48);
+  box-shadow: 0 5px 14px rgba(2, 132, 199, .16);
+  transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
+}
+
+.sk-system-workspace main button[class~="bg-sky-700"]:hover:not(:disabled),
+.sk-system-workspace main button[class~="bg-sky-600"]:hover:not(:disabled),
+.sk-system-workspace main button[class~="bg-blue-600"]:hover:not(:disabled) {
+  background-image: linear-gradient(105deg, #075985 0%, #0369a1 48%, #4338ca 100%);
+  box-shadow: 0 9px 20px rgba(2, 132, 199, .24);
+  transform: translateY(-1px);
+  filter: saturate(1.08);
+}
+
+/* Tabs and segmented options share the same dimensional gradient treatment. */
+html:not(.sk-dark-mode) .sk-page-tab[data-active="false"] {
+  background-image: linear-gradient(135deg, rgba(255,255,255,.96) 0%, #eff6ff 58%, #f5f3ff 100%);
+  border-color: #cbdcf4;
+}
+
+html:not(.sk-dark-mode) .sk-page-tab[data-active="false"]:hover:not(:disabled) {
+  background-image: linear-gradient(115deg, #e0f2fe 0%, #dbeafe 56%, #ede9fe 100%);
+  border-color: #7dd3fc;
+}
+
+/* Make notification unread states readable in both appearances. */
+html:not(.sk-dark-mode) .skdesk-header-actions [class~="bg-sky-50/80"] {
+  background-image: linear-gradient(110deg, #dff3ff 0%, #e8f0ff 58%, #eeeaff 100%) !important;
+  border-left-color: #0284c7 !important;
+}
+
+html.sk-dark-mode .sk-system-workspace main {
+  background-image:
+    radial-gradient(ellipse at 4% 2%, rgba(8, 145, 178, .17) 0%, transparent 31%),
+    radial-gradient(ellipse at 96% 5%, rgba(99, 102, 241, .16) 0%, transparent 34%),
+    linear-gradient(145deg, #0b1424 0%, #101b30 52%, #17152f 100%) !important;
+}
+
+html.sk-dark-mode .sk-system-workspace main .bg-white:not(.sk-document-paper):not(.sk-document-paper *) {
+  background-color: #142238 !important;
+  background-image:
+    radial-gradient(ellipse at 100% 0%, rgba(8, 145, 178, .13) 0%, transparent 44%),
+    linear-gradient(145deg, #17283e 0%, #142238 58%, #1d1b3b 100%) !important;
+  border-color: #354b68 !important;
+}
+
+html.sk-dark-mode .sk-system-workspace main :is(
+  .bg-slate-50,
+  .bg-slate-50\/50,
+  .bg-slate-50\/60,
+  .bg-slate-50\/70,
+  .bg-slate-50\/80
+):not(.sk-document-paper):not(.sk-document-paper *) {
+  background-image: linear-gradient(115deg, rgba(14,116,144,.22) 0%, rgba(30,58,138,.20) 56%, rgba(76,29,149,.20) 100%) !important;
+}
+
+html.sk-dark-mode .sk-system-workspace main button[class~="bg-sky-700"],
+html.sk-dark-mode .sk-system-workspace main button[class~="bg-sky-600"],
+html.sk-dark-mode .sk-system-workspace main button[class~="bg-blue-600"] {
+  background-image: linear-gradient(105deg, #0e7490 0%, #0369a1 48%, #4338ca 100%) !important;
+  border-color: #38bdf8 !important;
+  box-shadow: 0 6px 18px rgba(8, 145, 178, .22);
+}
+
+html.sk-dark-mode .sk-page-tab[data-active="false"] {
+  background-image: linear-gradient(135deg, #1e293b 0%, #243b55 56%, #312e61 100%) !important;
+  border-color: #475569 !important;
+  color: #dbeafe !important;
+}
+
+html.sk-dark-mode .sk-page-tab[data-active="false"]:hover:not(:disabled) {
+  background-image: linear-gradient(115deg, #164e63 0%, #1e3a8a 58%, #4c1d95 100%) !important;
+  border-color: #38bdf8 !important;
+  color: #f8fafc !important;
+}
+
+html.sk-dark-mode .skdesk-header-actions [class~="bg-sky-50/80"] {
+  background-image: linear-gradient(110deg, #123b53 0%, #1e3155 58%, #302653 100%) !important;
+  border-left-color: #22d3ee !important;
+}
+
+html.sk-dark-mode .skdesk-header-actions [class~="bg-sky-50/80"] :is(p, span) {
+  color: #e0f2fe !important;
+}
+
+/* Document sheets remain plain white for faithful preview, download and print. */
+.sk-document-paper,
+.sk-document-paper .bg-white {
+  background-image: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-system-workspace main button[class~="bg-sky-700"],
+  .sk-system-workspace main button[class~="bg-sky-600"],
+  .sk-system-workspace main button[class~="bg-blue-600"] {
+    transition: none !important;
+  }
+}
