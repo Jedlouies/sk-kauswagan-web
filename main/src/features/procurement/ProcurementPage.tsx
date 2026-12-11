@@ -143,6 +143,17 @@ interface ProcurementPayload {
   absEntity3: string;
   absWinner: string;
   absRows: AbstractRow[];
+  // Optional signatory fields used by the saved-record preview.
+  absForwardedBy?: string;
+  absActionBy?: string;
+  absBacChair?: string;
+  absBacViceChair?: string;
+  absBacSec?: string;
+  absMem1?: string;
+  absMem2?: string;
+  absMem3?: string;
+  absMem4?: string;
+  absMem5?: string;
   poNumber: string;
   poDate: string;
   poSupplier: string;
@@ -155,6 +166,9 @@ interface ProcurementPayload {
   poPaymentTerm: string;
   poConforme: string;
   poBudgetOfficer: string;
+  // Optional chairperson fields used by the saved-record preview.
+  poChair?: string;
+  poChairRole?: string;
   poItems: LineItem[];
   iarSupplier: string;
   iarAddress: string;
