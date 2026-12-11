@@ -53,6 +53,52 @@ type ModuleKey =
   | 'profiles'
   | 'settings';
 
+/**
+ * Keep the module-transition skeleton visible until the active feature has
+ * finished its visible loading work and the browser has completed layout.
+ * This shared gate applies to every module rendered by the application.
+ */
+async function waitForModuleContentReady(root: HTMLElement | null): Promise<void> {
+  if (!root) return;
+
+  const startedAt = Date.now();
+  const maximumWaitMs = 20000;
+  const quietPeriodMs = 300;
+  let lastMutationAt = Date.now();
+
+  const observer = new MutationObserver(() => {
+    lastMutationAt = Date.now();
+  });
+  observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+
+  const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+  try {
+    await (document.fonts?.ready ?? Promise.resolve());
+
+    while (Date.now() - startedAt < maximumWaitMs) {
+      const pendingSkeletons = root.querySelector('.skdesk-skeleton');
+      const pendingBusyRegions = root.querySelector('[aria-busy="true"]');
+      const pendingImages = Array.from(root.querySelectorAll('img')).some((image) => !image.complete);
+      const contentIsQuiet = Date.now() - lastMutationAt >= quietPeriodMs;
+
+      if (!pendingSkeletons && !pendingBusyRegions && !pendingImages && contentIsQuiet) {
+        await nextFrame();
+        await nextFrame();
+        await (document.fonts?.ready ?? Promise.resolve());
+
+        const layoutIsStable = !root.querySelector('.skdesk-skeleton, [aria-busy="true"]')
+          && !Array.from(root.querySelectorAll('img')).some((image) => !image.complete);
+        if (layoutIsStable && Date.now() - lastMutationAt >= quietPeriodMs) return;
+      }
+
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+  } finally {
+    observer.disconnect();
+  }
+}
+
 interface NavItem {
   key: ModuleKey;
   label: string;
@@ -407,15 +453,21 @@ export function App() {
   );
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
-  // Show a short skeleton transition while a newly selected module mounts and
-  // starts its initial data work. The selected module continues mounting behind
-  // the skeleton so its requests are not delayed by the visual transition.
+  // Keep the shared module skeleton visible until the selected feature's
+  // loading placeholders, busy regions, images, fonts, and layout are ready.
   useEffect(() => {
     if (!isModuleTransitionLoading) return;
-    const timeoutId = window.setTimeout(() => {
-      setIsModuleTransitionLoading(false);
-    }, 550);
-    return () => window.clearTimeout(timeoutId);
+    let cancelled = false;
+
+    const checkReadiness = async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const contentRoot = document.querySelector<HTMLElement>('[data-sk-module-content="true"]');
+      await waitForModuleContentReady(contentRoot);
+      if (!cancelled) setIsModuleTransitionLoading(false);
+    };
+
+    void checkReadiness();
+    return () => { cancelled = true; };
   }, [activeModule, isModuleTransitionLoading]);
 
   const showNoInternetError = useCallback(() => {
@@ -814,7 +866,9 @@ export function App() {
           </header>
 
           <main className="relative flex-1 p-6 print:p-0">
-            {renderModuleContent()}
+            <div data-sk-module-content="true">
+              {renderModuleContent()}
+            </div>
             {isModuleTransitionLoading && (
               <div className="absolute inset-0 z-40 bg-slate-50 p-6 print:hidden">
                 <ModulePageSkeleton title={`Loading ${currentNav.label}`} moduleKey={activeModule} />
