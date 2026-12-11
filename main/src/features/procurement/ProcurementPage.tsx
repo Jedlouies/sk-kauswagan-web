@@ -1332,14 +1332,18 @@ export function ProcurementPage({
           );
 
           const payload: ProcurementPayload = {
+            // Keep the complete saved editor snapshot so fields that are not
+            // represented by dedicated Supabase columns (including signatories)
+            // remain available to the database preview.
+            ...savedPayload,
             activeTab: tab.key,
             paperSize:
-              (row.paper_size as PaperSizeKey) ||
               savedPayload.paperSize ||
+              (row.paper_size as PaperSizeKey) ||
               'a4',
             orientation:
-              (row.orientation as PaperOrientation) ||
               savedPayload.orientation ||
+              (row.orientation as PaperOrientation) ||
               'portrait',
             createdBy: String(row.created_by ?? savedPayload.createdBy ?? ''),
             prFormNo: prNo || generateUniqueDocNumber([]),
@@ -1362,9 +1366,11 @@ export function ProcurementPage({
                 'Requesting Officer'
             ),
             prItems:
-              Array.isArray(row.items) && tab.key === 'pr'
-                ? (row.items as LineItem[])
-                : savedPayload.prItems ?? [],
+              Array.isArray(savedPayload.prItems) && savedPayload.prItems.length > 0
+                ? savedPayload.prItems
+                : Array.isArray(row.items) && tab.key === 'pr'
+                  ? (row.items as LineItem[])
+                  : savedPayload.prItems ?? [],
             rfqPrNo: String(row.pr_number ?? savedPayload.rfqPrNo ?? ''),
             rfqDate: String(row.date ?? savedPayload.rfqDate ?? ''),
             rfqDealer: String(row.dealer_name ?? savedPayload.rfqDealer ?? ''),
@@ -1421,9 +1427,11 @@ export function ProcurementPage({
                 "ITEM NO. 1 SELWYN'S CATERING SERVICES"
             ),
             absRows: normalizeAbstractRows(
-              Array.isArray(row.items) && tab.key === 'abstract'
-                ? row.items
-                : savedPayload.absRows
+              Array.isArray(savedPayload.absRows) && savedPayload.absRows.length > 0
+                ? savedPayload.absRows
+                : Array.isArray(row.items) && tab.key === 'abstract'
+                  ? row.items
+                  : savedPayload.absRows
             ),
             poNumber: poNo || '2024-11-024',
             poDate: String(savedPayload.poDate ?? '2024-12-10'),
@@ -1508,9 +1516,11 @@ export function ProcurementPage({
                 FIXED_IAR_INSPECTOR
             ),
             iarItems:
-              Array.isArray(row.items) && tab.key === 'iar'
-                ? (row.items as IarItem[])
-                : savedPayload.iarItems ?? [],
+              Array.isArray(savedPayload.iarItems) && savedPayload.iarItems.length > 0
+                ? savedPayload.iarItems
+                : Array.isArray(row.items) && tab.key === 'iar'
+                  ? (row.items as IarItem[])
+                  : savedPayload.iarItems ?? [],
           };
 
           collected.push({
