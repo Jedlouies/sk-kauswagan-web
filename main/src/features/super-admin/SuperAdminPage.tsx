@@ -113,6 +113,19 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
   const onlineUsers = useMemo(() => profiles.filter((p) => p.online_session_started_at && Date.now() - new Date(p.last_seen_at || 0).getTime() < 90000), [profiles]);
   const failedLogins = logins.filter((row) => !row.success);
   const recentFailureCount = failedLogins.filter((row) => Date.now() - new Date(row.created_at).getTime() < 15 * 60 * 1000).length;
+  const failureGroups = Array.from(
+    failedLogins
+      .filter((row) => Date.now() - new Date(row.created_at).getTime() < 15 * 60 * 1000)
+      .reduce<Map<string, { count: number; latest: string }>>((map, row) => {
+        const key = String(row.email || 'Unknown');
+        const current = map.get(key) || { count: 0, latest: row.created_at };
+        current.count += 1;
+        if (new Date(row.created_at) > new Date(current.latest)) current.latest = row.created_at;
+        map.set(key, current);
+        return map;
+      }, new Map<string, { count: number; latest: string }>())
+      .entries()
+  );
   const errorRequests = requests.filter((row) => Number(row.status_code) >= 400);
   const totalRecords = tables.reduce((sum, row) => sum + (row.count ?? 0), 0);
   const healthyTables = tables.filter((row) => row.count !== null).length;
@@ -160,7 +173,7 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
           <DataTable title="Audit trail · latest 100" headers={['When','Who','Position','Action','Table','Record reference','Change details']} rows={audit.map((r) => [dateTime(r.created_at), r.actor_name || r.actor_id || 'System', r.actor_position || '—', r.action, r.table_name, r.record_ref || r.record_id, JSON.stringify(r.metadata ?? {}).slice(0, 240)])} rowIds={audit.map((r) => `audit:${String(r.id ?? `${r.created_at}:${r.record_id ?? ''}`)}`)} highlightedRows={highlightedRows} />
           <DataTable title="Login monitoring · latest 100" headers={['When','Account','Result','Reason']} rows={logins.map((r) => [dateTime(r.created_at), r.email || '—', r.success ? 'Success' : 'Failed', r.failure_reason || '—'])} rowIds={logins.map((r) => `logins:${String(r.id ?? `${r.created_at}:${r.email ?? ''}`)}`)} highlightedRows={highlightedRows} />
           <DataTable title="Request monitoring · latest 150" headers={['When','Method','Endpoint','HTTP','Duration','User ID']} rows={requests.map((r) => [dateTime(r.created_at), r.method, r.path, String(r.status_code), `${r.duration_ms ?? '—'} ms`, r.user_id || 'Anonymous'])} rowIds={requests.map((r) => `requests:${String(r.id ?? `${r.created_at}:${r.path ?? ''}`)}`)} highlightedRows={highlightedRows} />
-          <div className="rounded border border-slate-300 bg-white p-3"><h2 className="mb-2 text-sm font-bold">Rate-limit overview</h2><p className="text-xs text-slate-600">Failed login attempts recorded in the latest 100 login events: <b>{failedLogins.length}</b>.</p><p className="mt-1 text-xs text-slate-600">Failed attempts in the last 15 minutes: <b>{recentFailureCount}</b>.</p><div className="mt-3 max-h-48 overflow-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-100"><tr><th className="p-2">Account</th><th className="p-2">Failures / 15m</th><th className="p-2">Latest attempt</th></tr></thead><tbody>{Array.from(failedLogins.filter((r) => Date.now() - new Date(r.created_at).getTime() < 15 * 60 * 1000).reduce((map, row) => { const key = String(row.email || 'Unknown'); const current = map.get(key) || { count: 0, latest: row.created_at }; current.count += 1; if (new Date(row.created_at) > new Date(current.latest)) current.latest = row.created_at; map.set(key, current); return map; }, new Map<string, { count: number; latest: string }>()).entries()).map(([email, item]) => <tr key={email} className="border-t border-slate-100"><td className="p-2">{email}</td><td className="p-2 font-semibold">{item.count}</td><td className="p-2">{dateTime(item.latest)}</td></tr>)}</tbody></table></div><p className="mt-2 text-[11px] text-slate-500">This is monitoring of recorded attempts. Actual authentication throttling remains enforced by Supabase Auth and the existing login cooldown.</p></div>
+          <div className="rounded border border-slate-300 bg-white p-3"><h2 className="mb-2 text-sm font-bold">Rate-limit overview</h2><p className="text-xs text-slate-600">Failed login attempts recorded in the latest 100 login events: <b>{failedLogins.length}</b>.</p><p className="mt-1 text-xs text-slate-600">Failed attempts in the last 15 minutes: <b>{recentFailureCount}</b>.</p><div className="mt-3 max-h-48 overflow-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-100"><tr><th className="p-2">Account</th><th className="p-2">Failures / 15m</th><th className="p-2">Latest attempt</th></tr></thead><tbody>{failureGroups.map(([email, item]) => <tr key={email} className="border-t border-slate-100"><td className="p-2">{email}</td><td className="p-2 font-semibold">{item.count}</td><td className="p-2">{dateTime(item.latest)}</td></tr>)}</tbody></table></div><p className="mt-2 text-[11px] text-slate-500">This is monitoring of recorded attempts. Actual authentication throttling remains enforced by Supabase Auth and the existing login cooldown.</p></div>
         </section>
       </div>
     </main>

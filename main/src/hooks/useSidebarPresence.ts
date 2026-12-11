@@ -81,13 +81,13 @@ export function useSidebarPresence(
         .select('id, full_name, position, committee, avatar_url, last_seen_at')
         .eq('is_active', true);
 
-      let rosterRows: SidebarProfile[] = (data ?? []).map((entry) => ({
-        id: entry.id,
-        full_name: entry.full_name ?? '',
-        position: entry.position ?? '',
-        committee: entry.committee ?? '',
-        avatar_url: entry.avatar_url ?? null,
-        last_online_at: entry.last_seen_at ?? null,
+      let rosterRows: SidebarProfile[] = (data ?? []).map((entry: Record<string, unknown>) => ({
+        id: String(entry.id ?? ''),
+        full_name: String(entry.full_name ?? ''),
+        position: String(entry.position ?? ''),
+        committee: String(entry.committee ?? ''),
+        avatar_url: typeof entry.avatar_url === 'string' ? entry.avatar_url : null,
+        last_online_at: typeof entry.last_seen_at === 'string' ? entry.last_seen_at : null,
       }));
 
       // Fallback for deployments where direct profile reads are restricted by RLS.

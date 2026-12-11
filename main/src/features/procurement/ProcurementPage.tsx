@@ -1,10 +1,9 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { StandardEntryAccordion } from '../../components/ui/StandardEntryAccordion';
 import DatabaseRecordEditDialog from '../../components/ui/DatabaseRecordEditDialog';
-import { collectDocumentPageBreakHints, paginateCanvasWithMargins } from '../../components/ui/StandardDocumentPreview';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Archive,
   Plus,
-  Trash2,
   Database,
   Save,
   Eye,
@@ -18,11 +17,11 @@ import {
 import { PageTabs } from '../../components/ui/PageTabs';
 import { GeneratedNumberField } from '../../components/ui/GeneratedNumberField';
 import { StandardDocumentToolbar } from '../../components/ui/StandardDocumentToolbar';
-import { PHILIPPINE_BANK_OPTIONS, StandardFormContainer } from '../../components/ui/FormControls';
+import { StandardFormContainer } from '../../components/ui/FormControls';
+import { SignatoryNameInput } from '../../components/ui/FormControls';
 import { StandardPreviewPages } from '../../components/ui/StandardPreviewPages';
-import { StandardDocumentPreview } from '../../components/ui/StandardDocumentPreview';
+import { StandardDocumentPreview, capturePaginatedDocumentPages } from '../../components/ui/StandardDocumentPreview';
 import { printPreviewPages } from '../../lib/printPreview';
-import { inlineStylesIntoClone } from '../../lib/captureStyles';
 import { SaveConfirmModal } from '../../components/ui/SaveConfirmModal';
 import {
   StatusDialog,
@@ -42,106 +41,143 @@ import { DatabaseRowOutputActions } from '../../components/ui/DatabaseRowOutputA
 import { outputSavedRecord, downloadPreviewPagesAsPdf } from '../../lib/savedRecordOutput';
 import { runSingleFlight } from '../../lib/operationGuard';
 
-type DisbursementTabKey = 'dv' | 'certification' | 'liquidation' | 'rer';
+type ProcurementTabKey = 'pr' | 'rfq' | 'abstract' | 'po' | 'iar';
 type PaperSizeKey = 'a4' | 'letter' | 'legal';
 type PaperOrientation = 'portrait' | 'landscape';
-type DisbursementSupabaseTable =
-  | 'disbursement_voucher'
-  | 'certification'
-  | 'liquidation_reports'
-  | 'reimbursement_expense_receipts';
+type ProcurementSupabaseTable =
+  | 'purchase_request'
+  | 'request_for_quotation'
+  | 'abstract_of_quotation'
+  | 'purchase_order'
+  | 'inspection_and_acceptance';
 
-const DISBURSEMENT_EDIT_FIELD_GROUPS: Record<DisbursementSupabaseTable, string[][]> = {
-  disbursement_voucher: [['dv_date'], ['payee_name'], ['payee_address', 'payee_tin'], ['particulars'], ['items'], ['received_by_name', 'received_date'], ['check_number', 'check_date'], ['bank_name', 'bank_branch'], ['or_number', 'or_date']],
-  certification: [['skc_date'], ['bank_recipient_title'], ['bank_name'], ['bank_address'], ['check_items'], ['signed_by_date'], ['received_by_name', 'received_date']],
-  liquidation_reports: [['lr_date'], ['items'], ['cash_advance_dv_number', 'cash_advance_dv_date', 'amount_of_cash_advance'], ['refund_or_number', 'refund_or_date', 'amount_refunded'], ['accountable_official_name', 'accountable_official_date'], ['sk_chairperson_date', 'sk_treasurer_date']],
-  reimbursement_expense_receipts: [['rer_date'], ['payee_name'], ['official_designation'], ['items'], ['certified_by_date', 'approved_by_date']],
-};
-
-interface ParticularLineItem {
+interface LineItem {
   id: string;
-  particulars: string;
-  amount: number;
+  itemNo: string;
+  qty: number;
+  unit: string;
+  description: string;
+  unitCost: number;
 }
 
-interface SkcCheckItem {
-  id: string;
-  accountNo: string;
-  checkNo: string;
+interface PurchaseRequestRecord {
+  prNo: string;
   date: string;
-  payee: string;
-  amount: number;
   purpose: string;
+  requestedBy: string;
+  requestedRole: string;
+  items: LineItem[];
 }
 
-interface DisbursementPayload {
-  activeTab: DisbursementTabKey;
+interface RfqItem {
+  id: string;
+  itemNo: string;
+  qty: number;
+  unit: string;
+  description: string;
+}
+
+interface AbstractRow {
+  id: string;
+  itemNo: string;
+  qty: number;
+  unit: string;
+  description: string;
+  bid1: number;
+  bid2: number;
+  bid3: number;
+}
+
+function normalizeAbstractRows(rows: unknown): AbstractRow[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((value, index) => {
+    const row = value as Partial<AbstractRow>;
+    return {
+      id: typeof row.id === 'string' ? row.id : `abs-${index + 1}`,
+      itemNo: String(row.itemNo ?? index + 1),
+      qty: Number(row.qty) || 0,
+      unit: String(row.unit ?? ''),
+      description: String(row.description ?? ''),
+      bid1: Number(row.bid1) || 0,
+      bid2: Number(row.bid2) || 0,
+      bid3: Number(row.bid3) || 0,
+    };
+  });
+}
+
+interface IarItem {
+  id: string;
+  unit: string;
+  description: string;
+  qty: number;
+}
+
+interface ProcurementPayload {
+  activeTab: ProcurementTabKey;
   paperSize?: PaperSizeKey;
   orientation?: PaperOrientation;
   createdBy?: string;
-  // Disbursement Voucher (DV)
-  dvNumber: string;
-  dvDate: string;
-  dvPayeeName: string;
-  dvPayeeAddress: string;
-  dvPayeeTin: string;
-  dvItems: ParticularLineItem[];
-  dvBudgetOfficer: string;
-  dvTreasurer: string;
-  dvChairperson: string;
-  dvReceivedBy: string;
-  dvReceivedDate: string;
-  dvCheckNo: string;
-  dvCheckDate: string;
-  dvBankName: string;
-  dvBankBranch: string;
-  dvOrNo: string;
-  dvOrDate: string;
-  // SK Certification (SKCC)
-  skcNumber: string;
-  skcDate: string;
-  skcBankTitle: string;
-  skcBankName: string;
-  skcBankAddress: string;
-  skcCheckItems: SkcCheckItem[];
-  skcChairperson: string;
-  skcDeliveredBy: string;
-  skcDeliveredDate: string;
-  skcReceivedBy: string;
-  skcReceivedDate: string;
-  // Liquidation Report (LR)
-  lrNumber: string;
-  lrDate: string;
-  lrItems: ParticularLineItem[];
-  lrCashAdvanceDvNo: string;
-  lrCashAdvanceDvDate: string;
-  lrCashAdvanceAmount: number;
-  lrRefundOrNo: string;
-  lrRefundOrDate: string;
-  lrRefundAmount: number;
-  lrAccountableOfficial: string;
-  lrAccountableDate: string;
-  lrChairperson: string;
-  lrChairpersonDate: string;
-  lrTreasurer: string;
-  lrTreasurerDate: string;
-  // Reimbursement Expense Receipt (RER)
-  rerNumber: string;
-  rerDate: string;
-  rerPayeeName: string;
-  rerOfficialDesignation: string;
-  rerItems: ParticularLineItem[];
-  rerCertifiedBy: string;
-  rerCertifiedDate: string;
-  rerApprovedBy: string;
-  rerApprovedDate: string;
+  prFormNo: string;
+  prFormDate: string;
+  prPurpose: string;
+  prRequestedBy: string;
+  prRequestedRole: string;
+  prItems: LineItem[];
+  rfqPrNo: string;
+  rfqDate: string;
+  rfqDealer: string;
+  rfqAddress: string;
+  rfqProposal: string;
+  rfqBacChair: string;
+  rfqFod: string;
+  rfqDeliveryWillBe: string;
+  rfqFob: string;
+  rfqGoodItemsUnitYear: string;
+  rfqItems: RfqItem[];
+  absProposal: string;
+  absPrNo: string;
+  absDated: string;
+  absOpened: string;
+  absEntity1: string;
+  absEntity2: string;
+  absEntity3: string;
+  absWinner: string;
+  absRows: AbstractRow[];
+  poNumber: string;
+  poDate: string;
+  poSupplier: string;
+  poAddress: string;
+  poTin: string;
+  poMode: 'Shopping' | 'Negotiated' | 'Over the Counter';
+  poDeliveryPlace: string;
+  poDeliveryDate: string;
+  poDeliveryTerm: string;
+  poPaymentTerm: string;
+  poConforme: string;
+  poBudgetOfficer: string;
+  poItems: LineItem[];
+  iarSupplier: string;
+  iarAddress: string;
+  iarPoNo: string;
+  iarInvoiceNo: string;
+  iarInvoiceDate: string;
+  iarAirNo: string;
+  iarAirDate: string;
+  iarRisNo: string;
+  iarRisDate: string;
+  iarDateInspected: string;
+  iarDateReceived: string;
+  iarStatus: 'Complete' | 'Partial';
+  iarTreasurer: string;
+  iarInspector: string;
+  iarItems: IarItem[];
 }
 
-export interface DisbursementDbRecord {
+export interface ProcurementDbRecord {
   id: string;
   finalId: string;
-  tableName: DisbursementSupabaseTable;
-  docType: DisbursementTabKey;
+  tableName: ProcurementSupabaseTable;
+  docType: ProcurementTabKey;
   title: string;
   dateText: string;
   updatedAt: string;
@@ -150,8 +186,17 @@ export interface DisbursementDbRecord {
   isArchived: boolean;
   printCount: number;
   downloadCount: number;
-  payload: DisbursementPayload;
+  payload: ProcurementPayload;
 }
+
+
+const PROCUREMENT_EDIT_FIELD_GROUPS: Record<ProcurementTabKey, string[][]> = {
+  pr: [['prFormNo', 'prFormDate'], ['prPurpose'], ['prRequestedBy'], ['prItems']],
+  rfq: [['rfqPrNo', 'rfqDate'], ['rfqDealer'], ['rfqAddress'], ['rfqProposal'], ['rfqFod', 'rfqDeliveryWillBe'], ['rfqFob', 'rfqGoodItemsUnitYear']],
+  abstract: [['absProposal', 'absPrNo'], ['absDated', 'absOpened'], ['absEntity1', 'absEntity2', 'absEntity3'], ['absWinner'], ['absRows']],
+  po: [['poNumber', 'poDate'], ['poSupplier'], ['poAddress', 'poTin'], ['poMode', 'poDeliveryPlace'], ['poDeliveryDate', 'poDeliveryTerm'], ['poPaymentTerm'], ['poConforme'], ['poItems']],
+  iar: [['iarPoNo'], ['iarSupplier', 'iarAddress'], ['iarInvoiceNo', 'iarInvoiceDate'], ['iarAirNo', 'iarAirDate'], ['iarRisNo', 'iarRisDate'], ['iarDateInspected', 'iarDateReceived'], ['iarStatus']],
+};
 
 interface FloatingInputState {
   visible: boolean;
@@ -165,7 +210,25 @@ interface FloatingInputState {
   onCommit: (nextVal: string) => void;
 }
 
-const AUTOSAVE_STORAGE_KEY = 'sk_disbursements_autosave_v1';
+const AUTOSAVE_STORAGE_PREFIX = 'sk_procurement_autosave_v2';
+
+const BASIC_UNITS = [
+  'Pax',
+  'Piece',
+  'Pc',
+  'Box',
+  'Pack',
+  'Set',
+  'Bottle',
+  'Ream',
+  'Kilogram',
+  'Gram',
+  'Liter',
+  'Roll',
+  'Bundle',
+  'Unit',
+  'Lot',
+];
 
 const PAPER_DIMENSIONS: Record<
   PaperSizeKey,
@@ -192,53 +255,162 @@ const PAPER_DIMENSIONS: Record<
 };
 
 const TABS: {
-  key: DisbursementTabKey;
+  key: ProcurementTabKey;
   label: string;
   description: string;
-  tableName: DisbursementSupabaseTable;
+  tableName: ProcurementSupabaseTable;
 }[] = [
   {
-    key: 'dv',
-    label: 'Disbursement Voucher (DV)',
-    description: 'Payment vouchers and obligation certifications',
-    tableName: 'disbursement_voucher',
+    key: 'pr',
+    label: 'Purchase Request',
+    description:
+      'Standalone Purchase Request template for SK Barangay Kauswagan.',
+    tableName: 'purchase_request',
   },
   {
-    key: 'certification',
-    label: 'SK Certification',
-    description: 'Official SK expenditure and fund availability certifications',
-    tableName: 'certification',
+    key: 'rfq',
+    label: 'Request for Quotation',
+    description:
+      'Standalone Request for Quotation template for prospective dealers.',
+    tableName: 'request_for_quotation',
   },
   {
-    key: 'liquidation',
-    label: 'Liquidation Report',
-    description: 'Cash advance liquidations and supporting receipts',
-    tableName: 'liquidation_reports',
+    key: 'abstract',
+    label: 'Abstract of Quotation',
+    description:
+      'Standalone Abstract of Quotation template with 3 bidder columns.',
+    tableName: 'abstract_of_quotation',
   },
   {
-    key: 'rer',
-    label: 'Reimbursement Expense Receipt (RER)',
-    description: 'Non-receipted minor expense certifications',
-    tableName: 'reimbursement_expense_receipts',
+    key: 'po',
+    label: 'Purchase Order',
+    description:
+      'Standalone Purchase Order template with terms and signatories.',
+    tableName: 'purchase_order',
   },
+  {
+    key: 'iar',
+    label: 'Inspection & Acceptance',
+    description:
+      'Standalone Inspection and Acceptance Report template.',
+    tableName: 'inspection_and_acceptance',
+  },
+];
+
+const PREPARED_BY_OPTIONS: { name: string; role: string }[] = [
+  { name: 'HON. EFREN F. CORPUZ', role: 'Requesting Officer' },
+  { name: 'HON. MARY JULLIAN DEL PUERTO', role: 'SK BAC Chairperson' },
+  { name: 'HON. ELRISH JOHN L. DAAYATA', role: 'SK BAC Vice-Chairperson' },
+  { name: 'MR. ALVIN GABRIEL B. CAHOY', role: 'SK BAC Secretariat' },
+  { name: 'HON. SHANNEN KATE M. RAMOS', role: 'SK Kagawad' },
+  { name: 'HON. RUCHELLE KYLE B. BAAL', role: 'SK Kagawad' },
+  { name: 'HON. DHAR KENZOE B. OBSIOMA', role: 'SK Kagawad' },
+  { name: 'HON. ABIJAH MIGUEL C. PACANA', role: 'SK Kagawad' },
+  { name: 'HON. JAN MACKENXIE B. NAVARRO', role: 'SK Treasurer' },
 ];
 
 const FIXED_SK_CHAIRPERSON = 'HON. RANCE EMIL D. ACHACOSO';
-const FIXED_SK_TREASURER = 'JAN MACKENXIE B. NAVARRO';
-const FIXED_BUDGET_OFFICER = 'HON. ABIJAH MIGUEL C. PACANA';
+const FIXED_ABS_FORWARDED = 'HON. RANCE EMIL D. ACHACOSO';
+const FIXED_ABS_ACTION = 'HON. RANCE EMIL D. ACHACOSO';
+const FIXED_ABS_BAC_CHAIR = 'HON. MARY JULLIAN DEL PUERTO';
+const FIXED_ABS_BAC_VICE_CHAIR = 'HON. ELRISH JOHN L. DAAYATA';
+const FIXED_ABS_BAC_SEC = 'MR. ALVIN GABRIEL B. CAHOY';
+const FIXED_ABS_MEM_1 = 'EFREN F. CORPUZ';
+const FIXED_ABS_MEM_2 = 'HON. SHANNEN KATE M. RAMOS';
+const FIXED_ABS_MEM_3 = 'HON. RUCHELLE KYLE B. BAAL';
+const FIXED_ABS_MEM_4 = 'HON. DHAR KENZOE B. OBSIOMA';
+const FIXED_ABS_MEM_5 = 'HON. ABIJAH MIGUEL C. PACANA';
+const FIXED_PO_BUDGET_OFFICER = 'ABIJAH MIGUEL C. PACANA';
+const FIXED_IAR_TREASURER = 'JAN MACKENXIE B. NAVARRO';
+const FIXED_IAR_INSPECTOR = 'HON. ELRISH JOHN L. DAAYATA';
 
-const ACCOUNTABLE_OFFICIAL_OPTIONS: string[] = [
-  'HON. RANCE EMIL D. ACHACOSO',
-  'JAN MACKENXIE B. NAVARRO',
-  'HON. ABIJAH MIGUEL C. PACANA',
-  'HON. EFREN F. CORPUZ',
-  'HON. MARY JULLIAN DEL PUERTO',
-  'HON. ELRISH JOHN L. DAAYATA',
-  'MR. ALVIN GABRIEL B. CAHOY',
-  'HON. SHANNEN KATE M. RAMOS',
-  'HON. RUCHELLE KYLE B. BAAL',
-  'HON. DHAR KENZOE B. OBSIOMA',
+const ONES_WORDS = [
+  '',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
 ];
+const TEENS_WORDS = [
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
+];
+const TENS_WORDS = [
+  '',
+  '',
+  'Twenty',
+  'Thirty',
+  'Forty',
+  'Fifty',
+  'Sixty',
+  'Seventy',
+  'Eighty',
+  'Ninety',
+];
+
+function chunkToWords(num: number): string {
+  let out = '';
+  if (num >= 100) {
+    out += `${ONES_WORDS[Math.floor(num / 100)]} Hundred `;
+    num %= 100;
+  }
+  if (num >= 10 && num <= 19) {
+    out += `${TEENS_WORDS[num - 10]} `;
+  } else if (num >= 20) {
+    out += `${TENS_WORDS[Math.floor(num / 10)]} `;
+    num %= 10;
+  }
+  if (num >= 1 && num <= 9) {
+    out += `${ONES_WORDS[num]} `;
+  }
+  return out.trim();
+}
+
+function amountToPesoWords(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return '';
+
+  // Convert to integer centavos first to avoid floating-point rounding issues.
+  const totalCentavos = Math.round(amount * 100);
+  const wholePesos = Math.floor(totalCentavos / 100);
+  const centavos = totalCentavos % 100;
+  const scales = ['', 'Thousand', 'Million', 'Billion'];
+  const parts: string[] = [];
+  let remaining = wholePesos;
+  let idx = 0;
+
+  while (remaining > 0 && idx < scales.length) {
+    const chunk = remaining % 1000;
+    if (chunk > 0) {
+      const words = chunkToWords(chunk);
+      parts.unshift(scales[idx] ? `${words} ${scales[idx]}` : words);
+    }
+    remaining = Math.floor(remaining / 1000);
+    idx += 1;
+  }
+
+  const pesoWords = wholePesos > 0
+    ? `${parts.join(' ')} ${wholePesos === 1 ? 'Peso' : 'Pesos'}`
+    : '';
+  const centavoWords = centavos > 0
+    ? `${chunkToWords(centavos)} ${centavos === 1 ? 'Centavo' : 'Centavos'}`
+    : '';
+
+  if (pesoWords && centavoWords) return `${pesoWords} and ${centavoWords}`;
+  return pesoWords || centavoWords;
+}
 
 const formatNumber = (n: number) =>
   (Number.isFinite(n) ? n : 0).toLocaleString('en-PH', {
@@ -253,6 +425,28 @@ function formatAutoDashDate(raw: string): string {
     return `${digitsOnly.slice(0, 4)}-${digitsOnly.slice(4)}`;
   }
   return `${digitsOnly.slice(0, 4)}-${digitsOnly.slice(4, 6)}-${digitsOnly.slice(6)}`;
+}
+
+function toPostgresDate(value: string): string | null {
+  const normalized = String(value || '').trim();
+  if (!normalized) return null;
+  const match = normalized.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return normalized;
 }
 
 function generateUniqueDocNumber(existingNumbers: Iterable<string>): string {
@@ -284,20 +478,23 @@ function isOfflineNow(): boolean {
   return typeof navigator !== 'undefined' && !navigator.onLine;
 }
 
-interface DisbursementDashboardPreviewProps {
+interface ProcurementDashboardPreviewProps {
   dashboardPreviewRecordId?: string;
-  dashboardPreviewTableName?: DisbursementSupabaseTable;
+  dashboardPreviewTableName?: ProcurementSupabaseTable;
 }
 
-export function DisbursementsPage({
+export function ProcurementPage({
   dashboardPreviewRecordId,
   dashboardPreviewTableName,
-}: DisbursementDashboardPreviewProps = {}) {
-  const [activeTab, setActiveTab] = useState<DisbursementTabKey>('dv');
+}: ProcurementDashboardPreviewProps = {}) {
+  const [currentUserId, setCurrentUserId] = useState<string>('anonymous');
+  const [isUserResolved, setIsUserResolved] = useState<boolean>(false);
+  const restoredForUserRef = useRef<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<ProcurementTabKey>('pr');
   const [paperSize, setPaperSize] = useState<PaperSizeKey>('a4');
   const [orientation, setOrientation] = useState<PaperOrientation>('portrait');
-  const [createdBy, setCreatedBy] = useState<string>(FIXED_SK_TREASURER);
-  const [autosaveUserId, setAutosaveUserId] = useState('');
+  const [createdBy, setCreatedBy] = useState<string>('HON. EFREN F. CORPUZ');
 
   useEffect(() => {
     let active = true;
@@ -308,23 +505,27 @@ export function DisbursementsPage({
           data: { session },
         } = await supabase.auth.getSession();
         const user = session?.user;
-        if (!active || !user) return;
-        setAutosaveUserId(user.id);
+        if (!active) return;
 
-        const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-        const loggedUserName = String(
-          meta.full_name ||
-            meta.name ||
-            meta.display_name ||
-            user.email ||
-            ''
-        ).trim();
+        setCurrentUserId(user?.id || 'anonymous');
+        if (user) {
+          const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+          const loggedUserName = String(
+            meta.full_name ||
+              meta.name ||
+              meta.display_name ||
+              user.email ||
+              ''
+          ).trim();
 
-        if (loggedUserName) {
-          setCreatedBy(loggedUserName);
+          if (loggedUserName) {
+            setCreatedBy(loggedUserName);
+          }
         }
       } catch {
-        // Ignore auth lookup issues
+        if (active) setCurrentUserId('anonymous');
+      } finally {
+        if (active) setIsUserResolved(true);
       }
     };
 
@@ -335,7 +536,8 @@ export function DisbursementsPage({
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       const user = session?.user;
-      setAutosaveUserId(user?.id || '');
+      setCurrentUserId(user?.id || 'anonymous');
+      setIsUserResolved(true);
       if (!user) return;
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
       const loggedUserName = String(
@@ -356,23 +558,23 @@ export function DisbursementsPage({
     };
   }, []);
 
+  const getUserAutosaveKey = useCallback(
+    () => `${AUTOSAVE_STORAGE_PREFIX}_${currentUserId}`,
+    [currentUserId]
+  );
+
   const [, setIsConnectingSupabase] = useState<boolean>(false);
-  const hasRestoredAutosaveRef = useRef<string>('');
-  const skipAutosaveWriteRef = useRef(false);
-  const autosaveStorageKey = autosaveUserId ? `${AUTOSAVE_STORAGE_KEY}_${autosaveUserId}` : '';
 
   const [isDatabaseDialogOpen, setIsDatabaseDialogOpen] =
     useState<boolean>(false);
   const [databaseSearch, setDatabaseSearch] = useState('');
   const [viewingRecord, setViewingRecord] =
-    useState<DisbursementDbRecord | null>(null);
-  const [viewingPreviewZoom, setViewingPreviewZoom] = useState(100);
-  const [viewingPreviewPage, setViewingPreviewPage] = useState(0);
+    useState<ProcurementDbRecord | null>(null);
   const [isSavingRecordEdit, setIsSavingRecordEdit] = useState(false);
   const [editingRecord, setEditingRecord] =
-    useState<DisbursementDbRecord | null>(null);
+    useState<ProcurementDbRecord | null>(null);
   const [deletingRecord, setDeletingRecord] =
-    useState<DisbursementDbRecord | null>(null);
+    useState<ProcurementDbRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   const [statusDialog, setStatusDialog] = useState<StatusDialogState>(
@@ -405,7 +607,7 @@ export function DisbursementsPage({
       type: 'warning',
       title: 'No Internet Connection',
       message:
-        'You are currently offline. Your changes are automatically saved locally in this browser.',
+        'You are currently offline. Your changes are automatically saved locally for your user account.',
       hideButtons: true,
       isOffline: true,
     });
@@ -419,27 +621,31 @@ export function DisbursementsPage({
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [previewPages, setPreviewPages] = useState<string[]>([]);
   const [previewZoom, setPreviewZoom] = useState(100);
+  // Serialize expensive DOM-to-image captures so rapid typing cannot queue
+  // multiple full-document renders at the same time.
+  const previewRenderInProgressRef = useRef(false);
+  const previewRenderQueuedRef = useRef(false);
+  const previewRenderRunnerRef = useRef<(() => Promise<void>) | null>(null);
+  const previewRenderMountedRef = useRef(true);
 
-const zoomIn = () => {
-  setPreviewZoom((prev) => Math.min(prev + 10, 200));
-};
+  useEffect(() => {
+    previewRenderMountedRef.current = true;
+    return () => {
+      previewRenderMountedRef.current = false;
+    };
+  }, []);
 
-const zoomOut = () => {
-  setPreviewZoom((prev) => Math.max(prev - 10, 50));
-};
-
-const resetZoom = () => setPreviewZoom(100);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   const [recordUuid, setRecordUuid] = useState<string>(() =>
     crypto.randomUUID()
   );
+  const [loadedUpdatedAt, setLoadedUpdatedAt] = useState<string | null>(null);
   const [, setFinalId] = useState<string>(() => generateUniqueDocNumber([]));
-  const [dbRecords, setDbRecords] = useState<DisbursementDbRecord[]>([]);
+  const [dbRecords, setDbRecords] = useState<ProcurementDbRecord[]>([]);
   const [dashboardPreviewLoading, setDashboardPreviewLoading] = useState(Boolean(dashboardPreviewRecordId));
   const [dashboardPreviewError, setDashboardPreviewError] = useState<string | null>(null);
 
-  const [usedDocNumbers, setUsedDocNumbers] = useState<string[]>([]);
 
   const [confirmSaveOpen, setConfirmSaveOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -495,337 +701,434 @@ const resetZoom = () => setPreviewZoom(100);
     setFloatingInput((prev) => ({ ...prev, visible: false }));
   };
 
-  // 1. Disbursement Voucher (DV)
-  const [dvNumber, setDvNumber] = useState<string>(() =>
+  const [usedPrNumbers, setUsedPrNumbers] = useState<string[]>([]);
+  const [usedPoNumbers, setUsedPoNumbers] = useState<string[]>([]);
+  const [prRecords, setPrRecords] = useState<PurchaseRequestRecord[]>([]);
+
+  // 1. Purchase Request
+  const [prFormNo, setPrFormNo] = useState<string>(() =>
     generateUniqueDocNumber([])
   );
-  const [dvDate, setDvDate] = useState('2026-11-24');
-  const [dvPayeeName, setDvPayeeName] = useState("Selwyn's Catering Services");
-  const [dvPayeeAddress, setDvPayeeAddress] = useState('D-4 Puntod, CDOC');
-  const [dvPayeeTin, setDvPayeeTin] = useState('648-297-215-00000');
-  const [dvItems, setDvItems] = useState<ParticularLineItem[]>([
+  const [prFormDate, setPrFormDate] = useState('2024-11-29');
+  const [prPurpose, setPrPurpose] = useState('');
+  const [prRequestedBy, setPrRequestedBy] = useState('HON. EFREN F. CORPUZ');
+  const [prRequestedRole, setPrRequestedRole] = useState('Requesting Officer');
+  const prApprovedBy = FIXED_SK_CHAIRPERSON;
+  const [prItems, setPrItems] = useState<LineItem[]>([
     {
-      id: 'dv-1',
-      particulars: 'Payment for catering services',
-      amount: 0,
+      id: 'pr-1',
+      itemNo: '',
+      qty: 0,
+      unit: '',
+      description: '',
+      unitCost: 0,
+    },
+    {
+      id: 'pr-2',
+      itemNo: '',
+      qty: 0,
+      unit: '',
+      description: '',
+      unitCost: 0,
+    },
+    {
+      id: 'pr-3',
+      itemNo: '',
+      qty: 0,
+      unit: '',
+      description: '',
+      unitCost: 0,
     },
   ]);
-  const dvBudgetOfficer = FIXED_BUDGET_OFFICER;
-  const dvTreasurer = FIXED_SK_TREASURER;
-  const dvChairperson = FIXED_SK_CHAIRPERSON;
-  const [dvReceivedBy, setDvReceivedBy] = useState('');
-  const [dvReceivedDate, setDvReceivedDate] = useState('');
-  const [dvCheckNo, setDvCheckNo] = useState('');
-  const [dvCheckDate, setDvCheckDate] = useState('');
-  const [dvBankName, setDvBankName] = useState('');
-  const [dvBankBranch, setDvBankBranch] = useState('');
-  const [dvOrNo, setDvOrNo] = useState('');
-  const [dvOrDate, setDvOrDate] = useState('');
 
-  // 2. SK Certification (certification)
-  const [skcNumber, setSkcNumber] = useState<string>(() =>
-    generateUniqueDocNumber([])
-  );
-  const [skcDate, setSkcDate] = useState('2026-11-24');
-  const [skcBankTitle, setSkcBankTitle] = useState('The Bank Manager');
-  const [skcBankName, setSkcBankName] = useState('');
-  const [skcBankAddress, setSkcBankAddress] = useState('');
-  const [skcCheckItems, setSkcCheckItems] = useState<SkcCheckItem[]>(Array.from({ length: 3 }, (_, index) => ({
-    id: `skc-${index + 1}`, accountNo: '', checkNo: '', date: '', payee: '', amount: 0, purpose: '',
-  })));
-  const [expandedSkcCheckRows, setExpandedSkcCheckRows] = useState<string[]>(['skc-1']);
-  const skcChairperson = FIXED_SK_CHAIRPERSON;
-  const skcDeliveredBy = FIXED_SK_TREASURER;
-  const [skcDeliveredDate, setSkcDeliveredDate] = useState('');
-  const [skcReceivedBy, setSkcReceivedBy] = useState('');
-  const [skcReceivedDate, setSkcReceivedDate] = useState('');
-
-  // 3. Liquidation Report (liquidation)
-  const [lrNumber, setLrNumber] = useState<string>(() =>
-    generateUniqueDocNumber([])
-  );
-  const [lrDate, setLrDate] = useState('2026-11-24');
-  const [lrItems, setLrItems] = useState<ParticularLineItem[]>([
+  // 2. Request for Quotation
+  const [rfqPrNo, setRfqPrNo] = useState<string>('');
+  const [rfqDate, setRfqDate] = useState('');
+  const [rfqDealer, setRfqDealer] = useState('');
+  const [rfqAddress, setRfqAddress] = useState('');
+  const [rfqProposal, setRfqProposal] = useState('CATERING SERVICES');
+  const [rfqBacChair] = useState(FIXED_ABS_BAC_CHAIR);
+  const [rfqFod, setRfqFod] = useState('');
+  const [rfqDeliveryWillBe, setRfqDeliveryWillBe] = useState('');
+  const [rfqFob, setRfqFob] = useState('');
+  const [rfqGoodItemsUnitYear, setRfqGoodItemsUnitYear] = useState('');
+  const [rfqItems, setRfqItems] = useState<RfqItem[]>([
     {
-      id: 'lr-1',
-      particulars: '',
-      amount: 0,
+      id: 'rfq-1',
+      itemNo: '1',
+      qty: 0,
+      unit: 'Pax',
+      description: '',
     },
   ]);
-  const [lrCashAdvanceDvNo, setLrCashAdvanceDvNo] = useState('');
-  const [lrCashAdvanceDvDate, setLrCashAdvanceDvDate] = useState('');
-  const [lrCashAdvanceAmount, setLrCashAdvanceAmount] = useState<number>(0);
-  const [lrRefundOrNo, setLrRefundOrNo] = useState('');
-  const [lrRefundOrDate, setLrRefundOrDate] = useState('');
-  const [lrRefundAmount, setLrRefundAmount] = useState<number>(0);
-  const [lrAccountableOfficial, setLrAccountableOfficial] = useState(
-    ACCOUNTABLE_OFFICIAL_OPTIONS[0]
-  );
-  const [lrAccountableDate, setLrAccountableDate] = useState('');
-  const lrChairperson = FIXED_SK_CHAIRPERSON;
-  const [lrChairpersonDate, setLrChairpersonDate] = useState('');
-  const lrTreasurer = FIXED_SK_TREASURER;
-  const [lrTreasurerDate, setLrTreasurerDate] = useState('');
 
-  // 4. Reimbursement Expense Receipt (rer)
-  const [rerNumber, setRerNumber] = useState<string>(() =>
-    generateUniqueDocNumber([])
+  // 3. Abstract of Quotation
+  const [absProposal, setAbsProposal] = useState('CATERING');
+  const [absPrNo, setAbsPrNo] = useState('');
+  const [absDated, setAbsDated] = useState('2024-12-04');
+  const [absOpened, setAbsOpened] = useState('');
+  const [absEntity1, setAbsEntity1] = useState('');
+  const [absEntity2, setAbsEntity2] = useState('');
+  const [absEntity3, setAbsEntity3] = useState('');
+  const [absWinner, setAbsWinner] = useState(
+    "ITEM NO. 1 SELWYN'S CATERING SERVICES"
   );
-  const [rerDate, setRerDate] = useState('2026-11-24');
-  const [rerPayeeName, setRerPayeeName] = useState('');
-  const [rerOfficialDesignation, setRerOfficialDesignation] =
-    useState('SK Official');
-  const [rerItems, setRerItems] = useState<ParticularLineItem[]>([
+  const absForwardedBy = FIXED_ABS_FORWARDED;
+  const absActionBy = FIXED_ABS_ACTION;
+  const absBacChair = FIXED_ABS_BAC_CHAIR;
+  const absBacViceChair = FIXED_ABS_BAC_VICE_CHAIR;
+  const absBacSec = FIXED_ABS_BAC_SEC;
+  const absMem1 = FIXED_ABS_MEM_1;
+  const absMem2 = FIXED_ABS_MEM_2;
+  const absMem3 = FIXED_ABS_MEM_3;
+  const absMem4 = FIXED_ABS_MEM_4;
+  const absMem5 = FIXED_ABS_MEM_5;
+  const [absRows, setAbsRows] = useState<AbstractRow[]>([
     {
-      id: 'rer-1',
-      particulars: '',
-      amount: 0,
+      id: 'abs-1',
+      itemNo: '',
+      qty: 0,
+      unit: '',
+      description: '',
+      bid1: 0,
+      bid2: 0,
+      bid3: 0,
+    },
+    {
+      id: 'abs-2',
+      itemNo: '',
+      qty: 0,
+      unit: '',
+      description: '',
+      bid1: 0,
+      bid2: 0,
+      bid3: 0,
+    },
+    {
+      id: 'abs-3',
+      itemNo: '',
+      qty: 0,
+      unit: '',
+      description: '',
+      bid1: 0,
+      bid2: 0,
+      bid3: 0,
     },
   ]);
-  const rerCertifiedBy = FIXED_SK_TREASURER;
-  const [rerCertifiedDate, setRerCertifiedDate] = useState('');
-  const rerApprovedBy = FIXED_SK_CHAIRPERSON;
-  const [rerApprovedDate, setRerApprovedDate] = useState('');
+
+  // 4. Purchase Order
+  const [poSupplier, setPoSupplier] = useState("Selwyn's Catering Services");
+  const [poAddress, setPoAddress] = useState('D-4 Puntod, CDOC');
+  const [poTin, setPoTin] = useState('648-297-215-00000');
+  const [poNumber, setPoNumber] = useState<string>('2024-11-024');
+  const [poDate, setPoDate] = useState('2024-12-10');
+  const [poMode, setPoMode] = useState<
+    'Shopping' | 'Negotiated' | 'Over the Counter'
+  >('Shopping');
+  const [poDeliveryPlace, setPoDeliveryPlace] = useState(
+    'Barangay Hall Kauswagan'
+  );
+  const [poDeliveryDate, setPoDeliveryDate] = useState('');
+  const [poDeliveryTerm, setPoDeliveryTerm] = useState('');
+  const [poPaymentTerm, setPoPaymentTerm] = useState('');
+  const poChair = FIXED_SK_CHAIRPERSON;
+  const poChairRole = 'SK Chairperson';
+  const [poConforme, setPoConforme] = useState("SELWYN'S CATERING SERVICES");
+  const poBudgetOfficer = FIXED_PO_BUDGET_OFFICER;
+  const [poItems, setPoItems] = useState<LineItem[]>([
+    {
+      id: 'po-1',
+      itemNo: '1',
+      qty: 0,
+      unit: 'Pax',
+      description: 'Catering',
+      unitCost: 0,
+    },
+  ]);
+
+  // 5. Inspection & Acceptance Report
+  const [iarSupplier, setIarSupplier] = useState('');
+  const [iarAddress, setIarAddress] = useState('');
+  const [iarPoNo, setIarPoNo] = useState('');
+  const [iarInvoiceNo, setIarInvoiceNo] = useState('');
+  const [iarInvoiceDate, setIarInvoiceDate] = useState('');
+  const [iarAirNo, setIarAirNo] = useState('');
+  const [iarAirDate, setIarAirDate] = useState('');
+  const [iarRisNo, setIarRisNo] = useState('');
+  const [iarRisDate, setIarRisDate] = useState('');
+  const [iarDateInspected, setIarDateInspected] = useState('');
+  const [iarDateReceived, setIarDateReceived] = useState('');
+  const [iarStatus, setIarStatus] = useState<'Complete' | 'Partial'>('Complete');
+  const iarTreasurer = FIXED_IAR_TREASURER;
+  const iarInspector = FIXED_IAR_INSPECTOR;
+  const [iarItems, setIarItems] = useState<IarItem[]>([
+    {
+      id: 'iar-1',
+      unit: '',
+      description: '',
+      qty: 0,
+    },
+  ]);
 
   const buildCurrentPayload = useCallback(
-    (): DisbursementPayload => ({
+    (): ProcurementPayload => ({
       activeTab,
       paperSize,
       orientation,
-      createdBy: (createdBy || FIXED_SK_TREASURER).trim(),
-      dvNumber,
-      dvDate,
-      dvPayeeName,
-      dvPayeeAddress,
-      dvPayeeTin,
-      dvItems,
-      dvBudgetOfficer,
-      dvTreasurer,
-      dvChairperson,
-      dvReceivedBy,
-      dvReceivedDate,
-      dvCheckNo,
-      dvCheckDate,
-      dvBankName,
-      dvBankBranch,
-      dvOrNo,
-      dvOrDate,
-      skcNumber,
-      skcDate,
-      skcBankTitle,
-      skcBankName,
-      skcBankAddress,
-      skcCheckItems,
-      skcChairperson,
-      skcDeliveredBy,
-      skcDeliveredDate,
-      skcReceivedBy,
-      skcReceivedDate,
-      lrNumber,
-      lrDate,
-      lrItems,
-      lrCashAdvanceDvNo,
-      lrCashAdvanceDvDate,
-      lrCashAdvanceAmount,
-      lrRefundOrNo,
-      lrRefundOrDate,
-      lrRefundAmount,
-      lrAccountableOfficial,
-      lrAccountableDate,
-      lrChairperson,
-      lrChairpersonDate,
-      lrTreasurer,
-      lrTreasurerDate,
-      rerNumber,
-      rerDate,
-      rerPayeeName,
-      rerOfficialDesignation,
-      rerItems,
-      rerCertifiedBy,
-      rerCertifiedDate,
-      rerApprovedBy,
-      rerApprovedDate,
+      createdBy: (createdBy || prRequestedBy || 'HON. EFREN F. CORPUZ').trim(),
+      prFormNo,
+      prFormDate,
+      prPurpose,
+      prRequestedBy,
+      prRequestedRole,
+      prItems,
+      rfqPrNo,
+      rfqDate,
+      rfqDealer,
+      rfqAddress,
+      rfqProposal,
+      rfqBacChair,
+      rfqFod,
+      rfqDeliveryWillBe,
+      rfqFob,
+      rfqGoodItemsUnitYear,
+      rfqItems,
+      absProposal,
+      absPrNo,
+      absDated,
+      absOpened,
+      absEntity1,
+      absEntity2,
+      absEntity3,
+      absWinner,
+      absRows,
+      poNumber,
+      poDate,
+      poSupplier,
+      poAddress,
+      poTin,
+      poMode,
+      poDeliveryPlace,
+      poDeliveryDate,
+      poDeliveryTerm,
+      poPaymentTerm,
+      poConforme,
+      poBudgetOfficer,
+      poItems,
+      iarSupplier,
+      iarAddress,
+      iarPoNo,
+      iarInvoiceNo,
+      iarInvoiceDate,
+      iarAirNo,
+      iarAirDate,
+      iarRisNo,
+      iarRisDate,
+      iarDateInspected,
+      iarDateReceived,
+      iarStatus,
+      iarTreasurer,
+      iarInspector,
+      iarItems,
     }),
     [
       activeTab,
       paperSize,
       orientation,
       createdBy,
-      dvNumber,
-      dvDate,
-      dvPayeeName,
-      dvPayeeAddress,
-      dvPayeeTin,
-      dvItems,
-      dvBudgetOfficer,
-      dvTreasurer,
-      dvChairperson,
-      dvReceivedBy,
-      dvReceivedDate,
-      dvCheckNo,
-      dvCheckDate,
-      dvBankName,
-      dvBankBranch,
-      dvOrNo,
-      dvOrDate,
-      skcNumber,
-      skcDate,
-      skcBankTitle,
-      skcBankName,
-      skcBankAddress,
-      skcCheckItems,
-      skcChairperson,
-      skcDeliveredBy,
-      skcDeliveredDate,
-      skcReceivedBy,
-      skcReceivedDate,
-      lrNumber,
-      lrDate,
-      lrItems,
-      lrCashAdvanceDvNo,
-      lrCashAdvanceDvDate,
-      lrCashAdvanceAmount,
-      lrRefundOrNo,
-      lrRefundOrDate,
-      lrRefundAmount,
-      lrAccountableOfficial,
-      lrAccountableDate,
-      lrChairperson,
-      lrChairpersonDate,
-      lrTreasurer,
-      lrTreasurerDate,
-      rerNumber,
-      rerDate,
-      rerPayeeName,
-      rerOfficialDesignation,
-      rerItems,
-      rerCertifiedBy,
-      rerCertifiedDate,
-      rerApprovedBy,
-      rerApprovedDate,
+      prRequestedBy,
+      prFormNo,
+      prFormDate,
+      prPurpose,
+      prRequestedRole,
+      prItems,
+      rfqPrNo,
+      rfqDate,
+      rfqDealer,
+      rfqAddress,
+      rfqProposal,
+      rfqBacChair,
+      rfqFod,
+      rfqDeliveryWillBe,
+      rfqFob,
+      rfqGoodItemsUnitYear,
+      rfqItems,
+      absProposal,
+      absPrNo,
+      absDated,
+      absOpened,
+      absEntity1,
+      absEntity2,
+      absEntity3,
+      absWinner,
+      absRows,
+      poNumber,
+      poDate,
+      poSupplier,
+      poAddress,
+      poTin,
+      poMode,
+      poDeliveryPlace,
+      poDeliveryDate,
+      poDeliveryTerm,
+      poPaymentTerm,
+      poConforme,
+      poBudgetOfficer,
+      poItems,
+      iarSupplier,
+      iarAddress,
+      iarPoNo,
+      iarInvoiceNo,
+      iarInvoiceDate,
+      iarAirNo,
+      iarAirDate,
+      iarRisNo,
+      iarRisDate,
+      iarDateInspected,
+      iarDateReceived,
+      iarStatus,
+      iarTreasurer,
+      iarInspector,
+      iarItems,
     ]
   );
 
   const writeAutosaveNow = useCallback(
-    (overrideUuid?: string, overridePayload?: DisbursementPayload) => {
+    (
+      overrideUuid?: string,
+      overridePayload?: ProcurementPayload,
+      overrideUpdatedAt?: string | null
+    ) => {
+      if (!isUserResolved) return;
       try {
         const snapshot = {
           id: overrideUuid ?? recordUuid,
+          loadedUpdatedAt:
+            overrideUpdatedAt !== undefined ? overrideUpdatedAt : loadedUpdatedAt,
           savedAt: new Date().toISOString(),
           payload: overridePayload ?? buildCurrentPayload(),
         };
         window.localStorage.setItem(
-          autosaveStorageKey,
+          getUserAutosaveKey(),
           JSON.stringify(snapshot)
         );
       } catch {
         // Ignore storage quota or restricted storage errors
       }
     },
-    [autosaveStorageKey, buildCurrentPayload, recordUuid]
+    [
+      buildCurrentPayload,
+      getUserAutosaveKey,
+      isUserResolved,
+      loadedUpdatedAt,
+      recordUuid,
+    ]
   );
 
   const applyPayloadToEditor = useCallback(
-    (p: Partial<DisbursementPayload>, overrideUuid?: string) => {
+    (
+      p: Partial<ProcurementPayload>,
+      overrideUuid?: string,
+      overrideUpdatedAt?: string | null
+    ) => {
       if (overrideUuid) setRecordUuid(overrideUuid);
+      if (overrideUpdatedAt !== undefined) setLoadedUpdatedAt(overrideUpdatedAt);
       if (p.activeTab) setActiveTab(p.activeTab);
       if (p.paperSize) setPaperSize(p.paperSize);
       if (p.orientation) setOrientation(p.orientation);
       if (p.createdBy !== undefined) setCreatedBy(p.createdBy);
-      if (p.dvNumber !== undefined) {
-        setDvNumber(p.dvNumber.trim() || generateUniqueDocNumber([]));
+      if (p.prFormNo !== undefined) {
+        setPrFormNo(p.prFormNo.trim() || generateUniqueDocNumber([]));
       }
-      if (p.dvDate !== undefined) setDvDate(p.dvDate);
-      if (p.dvPayeeName !== undefined) setDvPayeeName(p.dvPayeeName);
-      if (p.dvPayeeAddress !== undefined) setDvPayeeAddress(p.dvPayeeAddress);
-      if (p.dvPayeeTin !== undefined) setDvPayeeTin(p.dvPayeeTin);
-      if (Array.isArray(p.dvItems)) setDvItems(p.dvItems);
-      if (p.dvReceivedBy !== undefined) setDvReceivedBy(p.dvReceivedBy);
-      if (p.dvReceivedDate !== undefined) setDvReceivedDate(p.dvReceivedDate);
-      if (p.dvCheckNo !== undefined) setDvCheckNo(p.dvCheckNo);
-      if (p.dvCheckDate !== undefined) setDvCheckDate(p.dvCheckDate);
-      if (p.dvBankName !== undefined) setDvBankName(p.dvBankName);
-      if (p.dvBankBranch !== undefined) setDvBankBranch(p.dvBankBranch);
-      if (p.dvOrNo !== undefined) setDvOrNo(p.dvOrNo);
-      if (p.dvOrDate !== undefined) setDvOrDate(p.dvOrDate);
-      if (p.skcNumber !== undefined) {
-        setSkcNumber(p.skcNumber.trim() || generateUniqueDocNumber([]));
-      }
-      if (p.skcDate !== undefined) setSkcDate(p.skcDate);
-      if (p.skcBankTitle !== undefined) setSkcBankTitle(p.skcBankTitle);
-      if (p.skcBankName !== undefined) setSkcBankName(p.skcBankName);
-      if (p.skcBankAddress !== undefined) setSkcBankAddress(p.skcBankAddress);
-      if (Array.isArray(p.skcCheckItems)) setSkcCheckItems(p.skcCheckItems);
-      if (p.skcDeliveredDate !== undefined)
-        setSkcDeliveredDate(p.skcDeliveredDate);
-      if (p.skcReceivedBy !== undefined) setSkcReceivedBy(p.skcReceivedBy);
-      if (p.skcReceivedDate !== undefined)
-        setSkcReceivedDate(p.skcReceivedDate);
-      if (p.lrNumber !== undefined) {
-        setLrNumber(p.lrNumber.trim() || generateUniqueDocNumber([]));
-      }
-      if (p.lrDate !== undefined) setLrDate(p.lrDate);
-      if (Array.isArray(p.lrItems)) setLrItems(p.lrItems);
-      if (p.lrCashAdvanceDvNo !== undefined)
-        setLrCashAdvanceDvNo(p.lrCashAdvanceDvNo);
-      if (p.lrCashAdvanceDvDate !== undefined)
-        setLrCashAdvanceDvDate(p.lrCashAdvanceDvDate);
-      if (p.lrCashAdvanceAmount !== undefined)
-        setLrCashAdvanceAmount(p.lrCashAdvanceAmount);
-      if (p.lrRefundOrNo !== undefined) setLrRefundOrNo(p.lrRefundOrNo);
-      if (p.lrRefundOrDate !== undefined) setLrRefundOrDate(p.lrRefundOrDate);
-      if (p.lrRefundAmount !== undefined) setLrRefundAmount(p.lrRefundAmount);
-      if (p.lrAccountableOfficial !== undefined)
-        setLrAccountableOfficial(
-          p.lrAccountableOfficial || ACCOUNTABLE_OFFICIAL_OPTIONS[0]
-        );
-      if (p.lrAccountableDate !== undefined)
-        setLrAccountableDate(p.lrAccountableDate);
-      if (p.lrChairpersonDate !== undefined)
-        setLrChairpersonDate(p.lrChairpersonDate);
-      if (p.lrTreasurerDate !== undefined)
-        setLrTreasurerDate(p.lrTreasurerDate);
-      if (p.rerNumber !== undefined) {
-        setRerNumber(p.rerNumber.trim() || generateUniqueDocNumber([]));
-      }
-      if (p.rerDate !== undefined) setRerDate(p.rerDate);
-      if (p.rerPayeeName !== undefined) setRerPayeeName(p.rerPayeeName);
-      if (p.rerOfficialDesignation !== undefined)
-        setRerOfficialDesignation(p.rerOfficialDesignation);
-      if (Array.isArray(p.rerItems)) setRerItems(p.rerItems);
-      if (p.rerCertifiedDate !== undefined)
-        setRerCertifiedDate(p.rerCertifiedDate);
-      if (p.rerApprovedDate !== undefined)
-        setRerApprovedDate(p.rerApprovedDate);
+      if (p.prFormDate !== undefined) setPrFormDate(p.prFormDate);
+      if (p.prPurpose !== undefined) setPrPurpose(p.prPurpose);
+      if (p.prRequestedBy !== undefined) setPrRequestedBy(p.prRequestedBy);
+      if (p.prRequestedRole !== undefined) setPrRequestedRole(p.prRequestedRole);
+      if (Array.isArray(p.prItems)) setPrItems(p.prItems);
+      if (p.rfqPrNo !== undefined) setRfqPrNo(p.rfqPrNo);
+      if (p.rfqDate !== undefined) setRfqDate(p.rfqDate);
+      if (p.rfqDealer !== undefined) setRfqDealer(p.rfqDealer);
+      if (p.rfqAddress !== undefined) setRfqAddress(p.rfqAddress);
+      if (p.rfqProposal !== undefined) setRfqProposal(p.rfqProposal);
+      if (p.rfqFod !== undefined) setRfqFod(p.rfqFod);
+      if (p.rfqDeliveryWillBe !== undefined)
+        setRfqDeliveryWillBe(p.rfqDeliveryWillBe);
+      if (p.rfqFob !== undefined) setRfqFob(p.rfqFob);
+      if (p.rfqGoodItemsUnitYear !== undefined)
+        setRfqGoodItemsUnitYear(p.rfqGoodItemsUnitYear);
+      if (Array.isArray(p.rfqItems)) setRfqItems(p.rfqItems);
+      if (p.absProposal !== undefined) setAbsProposal(p.absProposal);
+      if (p.absPrNo !== undefined) setAbsPrNo(p.absPrNo);
+      if (p.absDated !== undefined) setAbsDated(p.absDated);
+      if (p.absOpened !== undefined) setAbsOpened(p.absOpened);
+      if (p.absEntity1 !== undefined) setAbsEntity1(p.absEntity1);
+      if (p.absEntity2 !== undefined) setAbsEntity2(p.absEntity2);
+      if (p.absEntity3 !== undefined) setAbsEntity3(p.absEntity3);
+      if (p.absWinner !== undefined) setAbsWinner(p.absWinner);
+      if (Array.isArray(p.absRows)) setAbsRows(normalizeAbstractRows(p.absRows));
+      if (p.poNumber !== undefined) setPoNumber(p.poNumber);
+      if (p.poDate !== undefined) setPoDate(p.poDate);
+      if (p.poSupplier !== undefined) setPoSupplier(p.poSupplier);
+      if (p.poAddress !== undefined) setPoAddress(p.poAddress);
+      if (p.poTin !== undefined) setPoTin(p.poTin);
+      if (p.poMode !== undefined) setPoMode(p.poMode);
+      if (p.poDeliveryPlace !== undefined)
+        setPoDeliveryPlace(p.poDeliveryPlace);
+      if (p.poDeliveryDate !== undefined) setPoDeliveryDate(p.poDeliveryDate);
+      if (p.poDeliveryTerm !== undefined) setPoDeliveryTerm(p.poDeliveryTerm);
+      if (p.poPaymentTerm !== undefined) setPoPaymentTerm(p.poPaymentTerm);
+      if (p.poConforme !== undefined) setPoConforme(p.poConforme);
+      if (Array.isArray(p.poItems)) setPoItems(p.poItems);
+      if (p.iarSupplier !== undefined) setIarSupplier(p.iarSupplier);
+      if (p.iarAddress !== undefined) setIarAddress(p.iarAddress);
+      if (p.iarPoNo !== undefined) setIarPoNo(p.iarPoNo);
+      if (p.iarInvoiceNo !== undefined) setIarInvoiceNo(p.iarInvoiceNo);
+      if (p.iarInvoiceDate !== undefined) setIarInvoiceDate(p.iarInvoiceDate);
+      if (p.iarAirNo !== undefined) setIarAirNo(p.iarAirNo);
+      if (p.iarAirDate !== undefined) setIarAirDate(p.iarAirDate);
+      if (p.iarRisNo !== undefined) setIarRisNo(p.iarRisNo);
+      if (p.iarRisDate !== undefined) setIarRisDate(p.iarRisDate);
+      if (p.iarDateInspected !== undefined)
+        setIarDateInspected(p.iarDateInspected);
+      if (p.iarDateReceived !== undefined)
+        setIarDateReceived(p.iarDateReceived);
+      if (p.iarStatus !== undefined) setIarStatus(p.iarStatus);
+      if (Array.isArray(p.iarItems)) setIarItems(p.iarItems);
     },
     []
   );
 
   useEffect(() => {
-    if (!autosaveStorageKey || hasRestoredAutosaveRef.current === autosaveStorageKey) return;
-    hasRestoredAutosaveRef.current = autosaveStorageKey;
+    if (!isUserResolved) return;
+    if (restoredForUserRef.current === currentUserId) return;
+    restoredForUserRef.current = currentUserId;
+
     try {
-      const raw = window.localStorage.getItem(autosaveStorageKey);
-      if (!raw) return;
+      const raw = window.localStorage.getItem(getUserAutosaveKey());
+      if (!raw) {
+        setRecordUuid(crypto.randomUUID());
+        setLoadedUpdatedAt(null);
+        return;
+      }
       const parsed = JSON.parse(raw) as {
         id?: string;
-        payload?: Partial<DisbursementPayload>;
+        loadedUpdatedAt?: string | null;
+        payload?: Partial<ProcurementPayload>;
       };
       if (parsed?.payload) {
-        skipAutosaveWriteRef.current = true;
-        applyPayloadToEditor(parsed.payload, parsed.id);
+        applyPayloadToEditor(
+          parsed.payload,
+          parsed.id,
+          parsed.loadedUpdatedAt ?? null
+        );
       }
     } catch {
       // Ignore storage read errors
     }
-  }, [applyPayloadToEditor, autosaveStorageKey]);
+  }, [applyPayloadToEditor, currentUserId, getUserAutosaveKey, isUserResolved]);
 
   useEffect(() => {
-    if (!autosaveStorageKey || hasRestoredAutosaveRef.current !== autosaveStorageKey) return;
-    if (skipAutosaveWriteRef.current) {
-      skipAutosaveWriteRef.current = false;
-      return;
-    }
+    if (!isUserResolved || restoredForUserRef.current !== currentUserId) return;
     writeAutosaveNow();
 
     const intervalId = window.setInterval(() => writeAutosaveNow(), 1000);
@@ -846,65 +1149,114 @@ const resetZoom = () => setPreviewZoom(100);
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [autosaveStorageKey, writeAutosaveNow]);
+  }, [currentUserId, isUserResolved, writeAutosaveNow]);
 
   const getCurrentRecordTitle = useCallback((): string => {
-    if (activeTab === 'dv') return dvPayeeName || `DV ${dvNumber}`;
-    if (activeTab === 'certification') return skcBankName || `SKCC ${skcNumber}`;
-    if (activeTab === 'liquidation')
-      return lrAccountableOfficial || `LR ${lrNumber}`;
-    return rerPayeeName || `RER ${rerNumber}`;
+    if (activeTab === 'pr') return prPurpose || `PR ${prFormNo}`;
+    if (activeTab === 'rfq') return rfqDealer || `RFQ ${rfqPrNo || 'Draft'}`;
+    if (activeTab === 'abstract') return absProposal || `Abstract ${absPrNo}`;
+    if (activeTab === 'po') return poSupplier || `PO ${poNumber}`;
+    return iarSupplier || `IAR ${iarPoNo || 'Draft'}`;
   }, [
     activeTab,
-    dvPayeeName,
-    dvNumber,
-    skcBankName,
-    skcNumber,
-    lrAccountableOfficial,
-    lrNumber,
-    rerPayeeName,
-    rerNumber,
+    prPurpose,
+    prFormNo,
+    rfqDealer,
+    rfqPrNo,
+    absProposal,
+    absPrNo,
+    poSupplier,
+    poNumber,
+    iarSupplier,
+    iarPoNo,
   ]);
 
-  const hydrateNumbersFromDbRows = useCallback((rows: DisbursementDbRecord[]) => {
-    const allNos = rows
-      .map((r) => r.finalId)
-      .filter((v): v is string => Boolean(v));
-    setUsedDocNumbers((prev) => Array.from(new Set([...prev, ...allNos])));
+  const hydrateFromDbRows = useCallback((rows: ProcurementDbRecord[]) => {
+    if (rows.length === 0) return;
 
-    const dvNos = rows
-      .filter((r) => r.docType === 'dv')
-      .map((r) => r.finalId || r.payload?.dvNumber)
+    const dbPrRecords = rows.filter(
+      (r) => r.docType === 'pr' || r.tableName === 'purchase_request'
+    );
+    const dbPoRecords = rows.filter(
+      (r) => r.docType === 'po' || r.tableName === 'purchase_order'
+    );
+
+    const dbPrNumbers = dbPrRecords
+      .map((r) => r.finalId || r.payload?.prFormNo)
       .filter((v): v is string => Boolean(v));
-    const skcNos = rows
-      .filter((r) => r.docType === 'certification')
-      .map((r) => r.finalId || r.payload?.skcNumber)
-      .filter((v): v is string => Boolean(v));
-    const lrNos = rows
-      .filter((r) => r.docType === 'liquidation')
-      .map((r) => r.finalId || r.payload?.lrNumber)
-      .filter((v): v is string => Boolean(v));
-    const rerNos = rows
-      .filter((r) => r.docType === 'rer')
-      .map((r) => r.finalId || r.payload?.rerNumber)
+    const dbPoNumbers = dbPoRecords
+      .map((r) => r.finalId || r.payload?.poNumber)
       .filter((v): v is string => Boolean(v));
 
-    setDvNumber((curr) =>
-      dvNos.includes(curr) ? generateUniqueDocNumber(dvNos) : curr
+    setUsedPrNumbers(Array.from(new Set(dbPrNumbers)));
+    setUsedPoNumbers(Array.from(new Set(dbPoNumbers)));
+
+    const nextAvailablePr = generateUniqueDocNumber(dbPrNumbers);
+    const nextAvailablePo = generateUniqueDocNumber(dbPoNumbers);
+
+    setPrFormNo((curr) =>
+      dbPrNumbers.includes(curr) ? nextAvailablePr : curr
     );
-    setSkcNumber((curr) =>
-      skcNos.includes(curr) ? generateUniqueDocNumber(skcNos) : curr
+    setPoNumber((curr) =>
+      dbPoNumbers.includes(curr) ? nextAvailablePo : curr
     );
-    setLrNumber((curr) =>
-      lrNos.includes(curr) ? generateUniqueDocNumber(lrNos) : curr
-    );
-    setRerNumber((curr) =>
-      rerNos.includes(curr) ? generateUniqueDocNumber(rerNos) : curr
-    );
+
+    if (dbPrRecords.length > 0) {
+      const latestPr = dbPrRecords[0];
+      const latestPrNo = latestPr.finalId || latestPr.payload?.prFormNo || '';
+      setRfqPrNo((curr) => {
+        const chosenNo = dbPrNumbers.includes(curr) ? curr : latestPrNo;
+        const chosenRec = dbPrRecords.find(
+          (r) => (r.finalId || r.payload?.prFormNo) === chosenNo
+        );
+        if (chosenRec?.payload?.prItems) {
+          setRfqItems(
+            chosenRec.payload.prItems.map((item, idx) => ({
+              id: `rfq-${item.id}-${idx}`,
+              itemNo: item.itemNo || String(idx + 1),
+              qty: item.qty,
+              unit: item.unit || 'Pax',
+              description: item.description,
+            }))
+          );
+        }
+        return chosenNo;
+      });
+    }
+
+    if (dbPoRecords.length > 0) {
+      const latestPo = dbPoRecords[0];
+      const latestPoNo = latestPo.finalId || latestPo.payload?.poNumber || '';
+      setIarPoNo((curr) => {
+        const chosenPoNo = dbPoNumbers.includes(curr) ? curr : latestPoNo;
+        const chosenPoRec = dbPoRecords.find(
+          (r) => (r.finalId || r.payload?.poNumber) === chosenPoNo
+        );
+        if (chosenPoRec?.payload) {
+          if (chosenPoRec.payload.poSupplier) {
+            setIarSupplier(chosenPoRec.payload.poSupplier);
+          }
+          if (chosenPoRec.payload.poAddress) {
+            setIarAddress(chosenPoRec.payload.poAddress);
+          }
+          if (chosenPoRec.payload.poItems) {
+            setIarItems(
+              chosenPoRec.payload.poItems.map((item, idx) => ({
+                id: `iar-${item.id}-${idx}`,
+                unit: item.unit || 'Pax',
+                description: item.description,
+                qty: item.qty,
+              }))
+            );
+          }
+        }
+        return chosenPoNo;
+      });
+    }
   }, []);
 
-  const loadDisbursementRecordsFromSupabase = useCallback(
-    async (silentIfOffline = false): Promise<DisbursementDbRecord[]> => {
+  const loadProcurementRecordsFromSupabase = useCallback(
+    async (silentIfOffline = false): Promise<ProcurementDbRecord[]> => {
       if (isOfflineNow()) {
         if (!silentIfOffline) {
           showNoInternetDialog();
@@ -912,7 +1264,7 @@ const resetZoom = () => setPreviewZoom(100);
         return [];
       }
 
-      const collected: DisbursementDbRecord[] = [];
+      const collected: ProcurementDbRecord[] = [];
 
       const tabResults = await Promise.all(
         TABS
@@ -932,47 +1284,40 @@ const resetZoom = () => setPreviewZoom(100);
           const id = String(row.id ?? crypto.randomUUID());
           const savedPayload =
             typeof row.payload === 'object' && row.payload !== null
-              ? (row.payload as Partial<DisbursementPayload>)
+              ? (row.payload as Partial<ProcurementPayload>)
               : {};
 
-          const dvNo = String(row.dv_number ?? savedPayload.dvNumber ?? '');
-          const skcNo = String(row.skc_number ?? savedPayload.skcNumber ?? '');
-          const lrNo = String(row.lr_number ?? savedPayload.lrNumber ?? '');
-          const rerNo = String(row.rer_number ?? savedPayload.rerNumber ?? '');
-
+          const prNo = String(row.pr_number ?? savedPayload.prFormNo ?? '');
+          const poNo = String(row.po_number ?? savedPayload.poNumber ?? '');
           const finalDocId =
-            tab.key === 'dv'
-              ? dvNo || id.slice(0, 8).toUpperCase()
-              : tab.key === 'certification'
-              ? skcNo || id.slice(0, 8).toUpperCase()
-              : tab.key === 'liquidation'
-              ? lrNo || id.slice(0, 8).toUpperCase()
-              : rerNo || id.slice(0, 8).toUpperCase();
+            tab.key === 'pr'
+              ? prNo || id.slice(0, 8).toUpperCase()
+              : tab.key === 'po'
+              ? poNo || id.slice(0, 8).toUpperCase()
+              : `${tab.key.toUpperCase()}-${id.slice(0, 8).toUpperCase()}`;
 
           const recTitle = String(
-            row.payee_name ??
-              row.bank_name ??
-              row.accountable_official_name ??
-              savedPayload.dvPayeeName ??
-              savedPayload.skcBankName ??
-              savedPayload.lrAccountableOfficial ??
-              savedPayload.rerPayeeName ??
+            row.purpose ??
+              row.title ??
+              row.supplier_name ??
+              row.dealer_name ??
+              savedPayload.prPurpose ??
+              savedPayload.poSupplier ??
+              savedPayload.absProposal ??
               `Untitled ${tab.label}`
           );
 
           const recDate = String(
-            row.dv_date ??
-              row.skc_date ??
-              row.lr_date ??
-              row.rer_date ??
-              savedPayload.dvDate ??
-              savedPayload.skcDate ??
-              savedPayload.lrDate ??
-              savedPayload.rerDate ??
+            row.requested_date ??
+              (tab.key === 'po' ? savedPayload.poDate : row.date) ??
+              row.invoice_date ??
+              row.date_inspected ??
+              savedPayload.prFormDate ??
+              savedPayload.poDate ??
               ''
           );
 
-          const payload: DisbursementPayload = {
+          const payload: ProcurementPayload = {
             activeTab: tab.key,
             paperSize:
               (row.paper_size as PaperSizeKey) ||
@@ -983,138 +1328,175 @@ const resetZoom = () => setPreviewZoom(100);
               savedPayload.orientation ||
               'portrait',
             createdBy: String(row.created_by ?? savedPayload.createdBy ?? ''),
-            dvNumber: dvNo || generateUniqueDocNumber([]),
-            dvDate: String(row.dv_date ?? savedPayload.dvDate ?? '2026-11-24'),
-            dvPayeeName: String(
-              row.payee_name ?? savedPayload.dvPayeeName ?? ''
+            prFormNo: prNo || generateUniqueDocNumber([]),
+            prFormDate: String(
+              row.requested_date ?? savedPayload.prFormDate ?? '2024-11-29'
             ),
-            dvPayeeAddress: String(
-              row.payee_address ?? savedPayload.dvPayeeAddress ?? ''
+            prPurpose: String(row.purpose ?? savedPayload.prPurpose ?? ''),
+            prRequestedBy: String(
+              (typeof row.requested_by === 'object' && row.requested_by !== null
+                ? (row.requested_by as { name?: string }).name
+                : undefined) ??
+                savedPayload.prRequestedBy ??
+                'HON. EFREN F. CORPUZ'
             ),
-            dvPayeeTin: String(row.payee_tin ?? savedPayload.dvPayeeTin ?? ''),
-            dvItems:
-              Array.isArray(row.items) && tab.key === 'dv'
-                ? (row.items as ParticularLineItem[])
-                : savedPayload.dvItems ?? [],
-            dvBudgetOfficer: FIXED_BUDGET_OFFICER,
-            dvTreasurer: FIXED_SK_TREASURER,
-            dvChairperson: FIXED_SK_CHAIRPERSON,
-            dvReceivedBy: String(
-              row.received_by_name ?? savedPayload.dvReceivedBy ?? ''
+            prRequestedRole: String(
+              (typeof row.requested_by === 'object' && row.requested_by !== null
+                ? (row.requested_by as { role?: string }).role
+                : undefined) ??
+                savedPayload.prRequestedRole ??
+                'Requesting Officer'
             ),
-            dvReceivedDate: String(
-              row.received_date ?? savedPayload.dvReceivedDate ?? ''
+            prItems:
+              Array.isArray(row.items) && tab.key === 'pr'
+                ? (row.items as LineItem[])
+                : savedPayload.prItems ?? [],
+            rfqPrNo: String(row.pr_number ?? savedPayload.rfqPrNo ?? ''),
+            rfqDate: String(row.date ?? savedPayload.rfqDate ?? ''),
+            rfqDealer: String(row.dealer_name ?? savedPayload.rfqDealer ?? ''),
+            rfqAddress: String(
+              row.dealer_address ?? savedPayload.rfqAddress ?? ''
             ),
-            dvCheckNo: String(
-              row.check_number ?? savedPayload.dvCheckNo ?? ''
+            rfqProposal: String(
+              row.proposal_quotation_title ??
+                savedPayload.rfqProposal ??
+                'CATERING SERVICES'
             ),
-            dvCheckDate: String(
-              row.check_date ?? savedPayload.dvCheckDate ?? ''
+            rfqBacChair: String(
+              row.bac_chairman_name ??
+                savedPayload.rfqBacChair ??
+                FIXED_ABS_BAC_CHAIR
             ),
-            dvBankName: String(row.bank_name ?? savedPayload.dvBankName ?? ''),
-            dvBankBranch: String(
-              row.bank_branch ?? savedPayload.dvBankBranch ?? ''
+            rfqFod: String(row.fob_destination ?? savedPayload.rfqFod ?? ''),
+            rfqDeliveryWillBe: String(
+              row.delivery_period ?? savedPayload.rfqDeliveryWillBe ?? ''
             ),
-            dvOrNo: String(row.or_number ?? savedPayload.dvOrNo ?? ''),
-            dvOrDate: String(row.or_date ?? savedPayload.dvOrDate ?? ''),
-            skcNumber: skcNo || generateUniqueDocNumber([]),
-            skcDate: String(
-              row.skc_date ?? savedPayload.skcDate ?? '2026-11-24'
+            rfqFob: String(row.fob_location ?? savedPayload.rfqFob ?? ''),
+            rfqGoodItemsUnitYear: savedPayload.rfqGoodItemsUnitYear ?? '',
+            rfqItems:
+              Array.isArray(row.items) && tab.key === 'rfq'
+                ? (row.items as RfqItem[])
+                : savedPayload.rfqItems ?? [],
+            absProposal: String(
+              row.title ?? savedPayload.absProposal ?? 'CATERING'
             ),
-            skcBankTitle: String(
-              row.bank_recipient_title ??
-                savedPayload.skcBankTitle ??
-                'The Bank Manager'
+            absPrNo: String(row.pr_number ?? savedPayload.absPrNo ?? ''),
+            absDated: String(row.date ?? savedPayload.absDated ?? '2024-12-04'),
+            absOpened: String(row.opened_at ?? savedPayload.absOpened ?? ''),
+            absEntity1: String(
+              Array.isArray(row.bidders)
+                ? row.bidders[0] ?? ''
+                : savedPayload.absEntity1 ?? ''
             ),
-            skcBankName: String(
-              row.bank_name ?? savedPayload.skcBankName ?? ''
+            absEntity2: String(
+              Array.isArray(row.bidders)
+                ? row.bidders[1] ?? ''
+                : savedPayload.absEntity2 ?? ''
             ),
-            skcBankAddress: String(
-              row.bank_address ?? savedPayload.skcBankAddress ?? ''
+            absEntity3: String(
+              Array.isArray(row.bidders)
+                ? row.bidders[2] ?? ''
+                : savedPayload.absEntity3 ?? ''
             ),
-            skcCheckItems:
-              Array.isArray(row.check_items) && tab.key === 'certification'
-                ? (row.check_items as SkcCheckItem[])
-                : savedPayload.skcCheckItems ?? [],
-            skcChairperson: FIXED_SK_CHAIRPERSON,
-            skcDeliveredBy: FIXED_SK_TREASURER,
-            skcDeliveredDate: String(
-              row.signed_by_date ?? savedPayload.skcDeliveredDate ?? ''
+            absWinner: String(
+              (typeof row.winning_bidder_name === 'object' &&
+              row.winning_bidder_name !== null
+                ? (row.winning_bidder_name as { label?: string }).label
+                : undefined) ??
+                savedPayload.absWinner ??
+                "ITEM NO. 1 SELWYN'S CATERING SERVICES"
             ),
-            skcReceivedBy: String(
-              row.received_by_name ?? savedPayload.skcReceivedBy ?? ''
+            absRows: normalizeAbstractRows(
+              Array.isArray(row.items) && tab.key === 'abstract'
+                ? row.items
+                : savedPayload.absRows
             ),
-            skcReceivedDate: String(
-              row.received_date ?? savedPayload.skcReceivedDate ?? ''
+            poNumber: poNo || '2024-11-024',
+            poDate: String(savedPayload.poDate ?? '2024-12-10'),
+            poSupplier: String(
+              row.supplier_name ?? savedPayload.poSupplier ?? ''
             ),
-            lrNumber: lrNo || generateUniqueDocNumber([]),
-            lrDate: String(row.lr_date ?? savedPayload.lrDate ?? '2026-11-24'),
-            lrItems:
-              Array.isArray(row.items) && tab.key === 'liquidation'
-                ? (row.items as ParticularLineItem[])
-                : savedPayload.lrItems ?? [],
-            lrCashAdvanceDvNo: String(
-              row.cash_advance_dv_number ?? savedPayload.lrCashAdvanceDvNo ?? ''
+            poAddress: String(
+              row.supplier_address ?? savedPayload.poAddress ?? ''
             ),
-            lrCashAdvanceDvDate: String(
-              row.cash_advance_dv_date ?? savedPayload.lrCashAdvanceDvDate ?? ''
+            poTin: String(row.supplier_tin ?? savedPayload.poTin ?? ''),
+            poMode:
+              (row.mode_of_procurement as
+                | 'Shopping'
+                | 'Negotiated'
+                | 'Over the Counter') ||
+              savedPayload.poMode ||
+              'Shopping',
+            poDeliveryPlace: String(
+              row.place_of_delivery ?? savedPayload.poDeliveryPlace ?? ''
             ),
-            lrCashAdvanceAmount: Number(
-              row.amount_of_cash_advance ??
-                savedPayload.lrCashAdvanceAmount ??
-                0
+            poDeliveryDate: String(
+              row.date_of_delivery ?? savedPayload.poDeliveryDate ?? ''
             ),
-            lrRefundOrNo: String(
-              row.refund_or_number ?? savedPayload.lrRefundOrNo ?? ''
+            poDeliveryTerm: String(
+              row.delivery_term ?? savedPayload.poDeliveryTerm ?? ''
             ),
-            lrRefundOrDate: String(
-              row.refund_or_date ?? savedPayload.lrRefundOrDate ?? ''
+            poPaymentTerm: String(
+              row.payment_term ?? savedPayload.poPaymentTerm ?? ''
             ),
-            lrRefundAmount: Number(
-              row.amount_refunded ?? savedPayload.lrRefundAmount ?? 0
+            poConforme: String(
+              row.conforme_supplier_name ?? savedPayload.poConforme ?? ''
             ),
-            lrAccountableOfficial: String(
-              row.accountable_official_name ??
-                savedPayload.lrAccountableOfficial ??
-                ACCOUNTABLE_OFFICIAL_OPTIONS[0]
+            poBudgetOfficer: String(
+              row.budget_officer_name ??
+                savedPayload.poBudgetOfficer ??
+                FIXED_PO_BUDGET_OFFICER
             ),
-            lrAccountableDate: String(
-              row.accountable_official_date ??
-                savedPayload.lrAccountableDate ??
-                ''
+            poItems:
+              Array.isArray(row.items) && tab.key === 'po'
+                ? (row.items as LineItem[])
+                : savedPayload.poItems ?? [],
+            iarSupplier: String(
+              row.supplier_name ?? savedPayload.iarSupplier ?? ''
             ),
-            lrChairperson: FIXED_SK_CHAIRPERSON,
-            lrChairpersonDate: String(
-              row.sk_chairperson_date ?? savedPayload.lrChairpersonDate ?? ''
+            iarAddress: String(
+              row.supplier_address ?? savedPayload.iarAddress ?? ''
             ),
-            lrTreasurer: FIXED_SK_TREASURER,
-            lrTreasurerDate: String(
-              row.sk_treasurer_date ?? savedPayload.lrTreasurerDate ?? ''
+            iarPoNo: String(row.po_number ?? savedPayload.iarPoNo ?? ''),
+            iarInvoiceNo: String(
+              row.invoice_number ?? savedPayload.iarInvoiceNo ?? ''
             ),
-            rerNumber: rerNo || generateUniqueDocNumber([]),
-            rerDate: String(
-              row.rer_date ?? savedPayload.rerDate ?? '2026-11-24'
+            iarInvoiceDate: String(
+              row.invoice_date ?? savedPayload.iarInvoiceDate ?? ''
             ),
-            rerPayeeName: String(
-              row.payee_name ?? savedPayload.rerPayeeName ?? ''
+            iarAirNo: String(row.air_number ?? savedPayload.iarAirNo ?? ''),
+            iarAirDate: String(row.air_date ?? savedPayload.iarAirDate ?? ''),
+            iarRisNo: String(
+              row.cntrl_ris_number ?? savedPayload.iarRisNo ?? ''
             ),
-            rerOfficialDesignation: String(
-              row.official_designation ??
-                savedPayload.rerOfficialDesignation ??
-                'SK Official'
+            iarRisDate: String(
+              row.cntrl_ris_date ?? savedPayload.iarRisDate ?? ''
             ),
-            rerItems:
-              Array.isArray(row.items) && tab.key === 'rer'
-                ? (row.items as ParticularLineItem[])
-                : savedPayload.rerItems ?? [],
-            rerCertifiedBy: FIXED_SK_TREASURER,
-            rerCertifiedDate: String(
-              row.certified_by_date ?? savedPayload.rerCertifiedDate ?? ''
+            iarDateInspected: String(
+              row.date_inspected ?? savedPayload.iarDateInspected ?? ''
             ),
-            rerApprovedBy: FIXED_SK_CHAIRPERSON,
-            rerApprovedDate: String(
-              row.approved_by_date ?? savedPayload.rerApprovedDate ?? ''
+            iarDateReceived: String(
+              row.date_received ?? savedPayload.iarDateReceived ?? ''
             ),
+            iarStatus:
+              row.acceptance_status === 'partial' ||
+              savedPayload.iarStatus === 'Partial'
+                ? 'Partial'
+                : 'Complete',
+            iarTreasurer: String(
+              row.inspector_name ??
+                savedPayload.iarTreasurer ??
+                FIXED_IAR_TREASURER
+            ),
+            iarInspector: String(
+              row.inspection_officer_name ??
+                savedPayload.iarInspector ??
+                FIXED_IAR_INSPECTOR
+            ),
+            iarItems:
+              Array.isArray(row.items) && tab.key === 'iar'
+                ? (row.items as IarItem[])
+                : savedPayload.iarItems ?? [],
           };
 
           collected.push({
@@ -1138,10 +1520,10 @@ const resetZoom = () => setPreviewZoom(100);
       }
 
       setDbRecords(collected);
-      hydrateNumbersFromDbRows(collected);
+      hydrateFromDbRows(collected);
       return collected;
     },
-    [hydrateNumbersFromDbRows, showNoInternetDialog, dashboardPreviewRecordId, dashboardPreviewTableName]
+    [hydrateFromDbRows, showNoInternetDialog, dashboardPreviewRecordId, dashboardPreviewTableName]
   );
 
   useEffect(() => {
@@ -1150,14 +1532,14 @@ const resetZoom = () => setPreviewZoom(100);
     if (dashboardPreviewRecordId && dashboardPreviewTableName) {
       setDashboardPreviewLoading(true);
       setDashboardPreviewError(null);
-      void loadDisbursementRecordsFromSupabase(true)
+      void loadProcurementRecordsFromSupabase(true)
         .then((loaded) => {
           if (active && !loaded.some((record) => record.id === dashboardPreviewRecordId && record.tableName === dashboardPreviewTableName && !record.isArchived)) {
-            setDashboardPreviewError('The saved Disbursement document is unavailable or access is restricted.');
+            setDashboardPreviewError('The saved Procurement document is unavailable or access is restricted.');
           }
         })
         .catch((error) => {
-          if (active) setDashboardPreviewError(error instanceof Error ? error.message : 'Unable to load the saved Disbursement document.');
+          if (active) setDashboardPreviewError(error instanceof Error ? error.message : 'Unable to load the saved Procurement document.');
         })
         .finally(() => {
           if (active) setDashboardPreviewLoading(false);
@@ -1178,7 +1560,7 @@ const resetZoom = () => setPreviewZoom(100);
       setStatusDialog((prev) =>
         prev.hideButtons ? { ...prev, open: false, hideButtons: false } : prev
       );
-      void loadDisbursementRecordsFromSupabase(true).catch(() => {});
+      void loadProcurementRecordsFromSupabase(true).catch(() => {});
     };
 
     window.addEventListener('offline', handleOffline);
@@ -1200,7 +1582,7 @@ const resetZoom = () => setPreviewZoom(100);
         if (!connected) {
           await ensureSupabaseConnected(setIsConnectingSupabase);
         }
-        await loadDisbursementRecordsFromSupabase(true);
+        await loadProcurementRecordsFromSupabase(true);
       } catch {
         // Ignore offline errors
       }
@@ -1208,12 +1590,52 @@ const resetZoom = () => setPreviewZoom(100);
 
     void initLoad();
 
+    const channel = supabase
+      .channel('procurement-realtime-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'purchase_request' },
+        () => {
+          if (active) void loadProcurementRecordsFromSupabase(true).catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'request_for_quotation' },
+        () => {
+          if (active) void loadProcurementRecordsFromSupabase(true).catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'abstract_of_quotation' },
+        () => {
+          if (active) void loadProcurementRecordsFromSupabase(true).catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'purchase_order' },
+        () => {
+          if (active) void loadProcurementRecordsFromSupabase(true).catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'inspection_and_acceptance' },
+        () => {
+          if (active) void loadProcurementRecordsFromSupabase(true).catch(() => {});
+        }
+      )
+      .subscribe();
+
     return () => {
       active = false;
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
+      void supabase.removeChannel(channel);
     };
-  }, [loadDisbursementRecordsFromSupabase, showNoInternetDialog, writeAutosaveNow]);
+  }, [loadProcurementRecordsFromSupabase, showNoInternetDialog, writeAutosaveNow]);
 
   const currentTabMeta = TABS.find((t) => t.key === activeTab) ?? TABS[0];
   const activeSavedRecord = dbRecords.find((record) => record.id === recordUuid && record.tableName === currentTabMeta.tableName);
@@ -1224,72 +1646,46 @@ const resetZoom = () => setPreviewZoom(100);
       `${rec.finalId} $ ${rec.dateText} ${rec.docType}`.toLowerCase().includes(databaseSearch.trim().toLowerCase())
   );
 
-  const dvTotal = dvItems.reduce((sum, r) => sum + r.amount, 0);
-  const skcTotal = skcCheckItems.reduce((sum, r) => sum + r.amount, 0);
-  const lrTotalSpent = lrItems.reduce((sum, r) => sum + r.amount, 0);
-  const lrAmountToBeReimbursed = Math.max(
-    0,
-    lrTotalSpent - lrCashAdvanceAmount - lrRefundAmount
+  const prTotal = prItems.reduce((sum, r) => sum + r.qty * r.unitCost, 0);
+  const poTotal = poItems.reduce((sum, r) => sum + r.qty * r.unitCost, 0);
+  const prApprovedRole = 'SK Chairperson';
+
+  const savedDbPrRecords = dbRecords.filter(
+    (rec) => !rec.isArchived && (rec.docType === 'pr' || rec.tableName === 'purchase_request')
   );
-  const rerTotal = rerItems.reduce((sum, r) => sum + r.amount, 0);
+  const availableDbPrNumbers = Array.from(
+    new Set(
+      savedDbPrRecords
+        .map((rec) => rec.finalId || rec.payload?.prFormNo)
+        .filter((v): v is string => Boolean(v))
+    )
+  );
+
+  const savedDbPoRecords = dbRecords.filter(
+    (rec) => !rec.isArchived && (rec.docType === 'po' || rec.tableName === 'purchase_order')
+  );
+  const availableDbPoNumbers = Array.from(
+    new Set(
+      savedDbPoRecords
+        .map((rec) => rec.finalId || rec.payload?.poNumber)
+        .filter((v): v is string => Boolean(v))
+    )
+  );
 
   const getDefaultFinalIdForCurrentTab = (): string => {
-    if (activeTab === 'dv') return dvNumber;
-    if (activeTab === 'certification') return skcNumber;
-    if (activeTab === 'liquidation') return lrNumber;
-    return rerNumber;
-  };
-
-  const handleGenerateNewNumberForCurrentTab = () => {
-    const dbNosForTab = dbRecords
-      .filter((r) => r.docType === activeTab)
-      .map((r) => r.finalId);
-
-    if (activeTab === 'dv') {
-      const next = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbNosForTab,
-        dvNumber,
-      ]);
-      setUsedDocNumbers((prev) => Array.from(new Set([...prev, dvNumber, next])));
-      setRecordUuid(crypto.randomUUID());
-      setFinalId(next);
-      setDvNumber(next);
-    } else if (activeTab === 'certification') {
-      const next = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbNosForTab,
-        skcNumber,
-      ]);
-      setUsedDocNumbers((prev) =>
-        Array.from(new Set([...prev, skcNumber, next]))
-      );
-      setRecordUuid(crypto.randomUUID());
-      setFinalId(next);
-      setSkcNumber(next);
-    } else if (activeTab === 'liquidation') {
-      const next = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbNosForTab,
-        lrNumber,
-      ]);
-      setUsedDocNumbers((prev) => Array.from(new Set([...prev, lrNumber, next])));
-      setRecordUuid(crypto.randomUUID());
-      setFinalId(next);
-      setLrNumber(next);
-    } else {
-      const next = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbNosForTab,
-        rerNumber,
-      ]);
-      setUsedDocNumbers((prev) =>
-        Array.from(new Set([...prev, rerNumber, next]))
-      );
-      setRecordUuid(crypto.randomUUID());
-      setFinalId(next);
-      setRerNumber(next);
-    }
+    if (activeTab === 'pr') return prFormNo;
+    if (activeTab === 'po') return poNumber;
+    if (activeTab === 'rfq')
+      return rfqPrNo
+        ? `RFQ-${rfqPrNo}`
+        : `RFQ-${recordUuid.slice(0, 8).toUpperCase()}`;
+    if (activeTab === 'abstract')
+      return absPrNo
+        ? `ABS-${absPrNo}`
+        : `ABS-${recordUuid.slice(0, 8).toUpperCase()}`;
+    return iarPoNo
+      ? `IAR-${iarPoNo}`
+      : `IAR-${recordUuid.slice(0, 8).toUpperCase()}`;
   };
 
   const paperSpec = PAPER_DIMENSIONS[paperSize];
@@ -1298,109 +1694,64 @@ const resetZoom = () => setPreviewZoom(100);
   const pageMinHeightMm =
     orientation === 'portrait' ? paperSpec.heightMm : paperSpec.widthMm;
 
-
-  // Render the full document off-screen, then show it as fixed-size paper pages.
-  // This prevents long records from stretching one preview sheet vertically.
-  useEffect(() => {
-    const source = sheetRef.current;
-    if (!source) return;
-    setPreviewPages([]);
-    setPreviewError(null);
-
-    let timer: ReturnType<typeof window.setTimeout> | undefined;
-    let renderId = 0;
+useEffect(() => {
     let disposed = false;
+    let timer: ReturnType<typeof window.setTimeout> | undefined;
 
-    const renderPreview = () => {
-      if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(async () => {
-        const thisRender = ++renderId;
-        try {
-          const { default: html2canvas } = await import('html2canvas-pro');
+    const renderPages = async () => {
+      if (previewRenderInProgressRef.current) {
+        // The active capture will finish, then rerun once using the newest DOM.
+        previewRenderQueuedRef.current = true;
+        return;
+      }
 
-          // html2canvas cannot reliably capture an element positioned far outside
-          // the viewport. Clone the paper into a temporary in-viewport host.
-          const captureHost = document.createElement('div');
-          const captureId = `sk-paper-capture-${activeTab}-${thisRender}`;
-          captureHost.id = captureId;
-          captureHost.style.position = 'fixed';
-          captureHost.style.left = '0';
-          captureHost.style.top = '0';
-          captureHost.style.zIndex = '2147483000';
-          captureHost.style.opacity = '0';
-          captureHost.style.pointerEvents = 'none';
-          captureHost.style.background = '#ffffff';
+      const source = sheetRef.current;
+      if (!source) return;
 
-          const captureClone = source.cloneNode(true) as HTMLElement;
-          captureClone.style.position = 'static';
-          captureClone.style.left = 'auto';
-          captureClone.style.top = 'auto';
-          captureClone.style.zIndex = 'auto';
-          captureClone.style.margin = '0';
-          captureClone.style.boxShadow = 'none';
-          captureClone.style.transform = 'none';
-          captureClone.style.visibility = 'visible';
-          captureHost.appendChild(captureClone);
-          document.body.appendChild(captureHost);
-
-          let canvas: HTMLCanvasElement;
-          let pageBreakHints: ReturnType<typeof collectDocumentPageBreakHints> | undefined;
-          try {
-            canvas = await html2canvas(captureClone, {
-              scale: 1.5,
-              useCORS: true,
-              backgroundColor: '#ffffff',
-              logging: false,
-              onclone: async (clonedDocument) => {
-                await inlineStylesIntoClone(clonedDocument);
-                const host = clonedDocument.getElementById(captureId);
-                if (host) {
-                  host.style.opacity = '1';
-                  host.style.zIndex = '2147483000';
-                }
-              },
-            });
-            pageBreakHints = collectDocumentPageBreakHints(captureClone, canvas, pageWidthMm, pageMinHeightMm, 12);
-          } finally {
-            captureHost.remove();
-          }
-
-          if (disposed || thisRender !== renderId || canvas.width === 0) return;
+      previewRenderInProgressRef.current = true;
+      try {
+        const pages = await capturePaginatedDocumentPages(
+          source,
+          pageWidthMm,
+          pageMinHeightMm,
+          8
+        );
+        if (!disposed && previewRenderMountedRef.current) {
+          setPreviewPages(pages);
           setPreviewError(null);
-
-          const pageCanvases = paginateCanvasWithMargins(canvas, pageWidthMm, pageMinHeightMm, 12, pageBreakHints);
-          const pages = pageCanvases.map((pageCanvas) => pageCanvas.toDataURL('image/png'));
-          if (!disposed && thisRender === renderId) setPreviewPages(pages);
-        } catch (error) {
-          console.error('Could not create paginated paper preview:', error);
-          if (!disposed && thisRender === renderId) {
-            setPreviewError(
-              error instanceof Error ? error.message : 'Could not render the page preview.'
-            );
-          }
         }
-      }, 180);
+      } catch (error) {
+        console.error('Could not paginate the Procurement preview:', error);
+        if (!disposed && previewRenderMountedRef.current) {
+          setPreviewPages([]);
+          setPreviewError(
+            error instanceof Error ? error.message : 'Could not render the page preview.'
+          );
+        }
+      } finally {
+        previewRenderInProgressRef.current = false;
+
+        // Collapse any number of keystrokes during capture into one latest render.
+        if (previewRenderQueuedRef.current && previewRenderMountedRef.current) {
+          previewRenderQueuedRef.current = false;
+          window.setTimeout(() => {
+            void previewRenderRunnerRef.current?.();
+          }, 0);
+        }
+      }
     };
 
-    const observer = new MutationObserver(renderPreview);
-    observer.observe(source, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-    });
-    source.addEventListener('input', renderPreview, true);
-    source.addEventListener('change', renderPreview, true);
-    renderPreview();
+    // Always point the queue at the newest render closure and current page size.
+    previewRenderRunnerRef.current = renderPages;
+
+    // A short debounce keeps typing responsive; serialization prevents render pileups.
+    timer = window.setTimeout(() => void renderPages(), 100);
 
     return () => {
       disposed = true;
       if (timer) window.clearTimeout(timer);
-      observer.disconnect();
-      source.removeEventListener('input', renderPreview, true);
-      source.removeEventListener('change', renderPreview, true);
     };
-  }, [pageWidthMm, pageMinHeightMm, activeTab]);
+  }, [pageWidthMm, pageMinHeightMm, buildCurrentPayload]);
 
   const handleDownloadPdf = async () => {
     if (!activeSavedRecord || isDownloadingPdf) return;
@@ -1459,12 +1810,12 @@ const resetZoom = () => setPreviewZoom(100);
               ? { ...item, printCount: Number(item.printCount ?? 0) + 1 }
               : item
           )))
-          .catch((error) => console.error('Could not update the Disbursements print counter:', error));
+          .catch((error) => console.error('Could not update the Procurement print counter:', error));
       },
     }).catch((error) => showStatus('error', 'Print Preview Not Ready', error instanceof Error ? error.message : 'Wait for the document preview to finish rendering.'));
   };
 
-  const handleDatabaseRowPrint = (record: DisbursementDbRecord) => {
+  const handleDatabaseRowPrint = (record: ProcurementDbRecord) => {
     const p = record.payload;
     const size = PAPER_DIMENSIONS[p?.paperSize || 'a4'];
     const landscape = (p?.orientation || 'portrait') === 'landscape';
@@ -1472,7 +1823,7 @@ const resetZoom = () => setPreviewZoom(100);
     const height = landscape ? size.widthMm : size.heightMm;
     return outputSavedRecord({ content: renderRecordDocumentPreview(record), action: 'print', fileName: `${record.docType}_${record.finalId}.pdf`, pageWidthMm: width, pageHeightMm: height, orientation: landscape ? 'landscape' : 'portrait', onComplete: async () => { await incrementDocumentUsage(record.tableName, record.id, 'print'); setDbRecords((current) => current.map((item) => item.id === record.id ? { ...item, printCount: Number(item.printCount ?? 0) + 1 } : item)); } }).catch((error) => { showStatus('error', 'Print Failed', error instanceof Error ? error.message : 'Unable to print this saved record.'); throw error; });
   };
-  const handleDatabaseRowDownload = (record: DisbursementDbRecord) => {
+  const handleDatabaseRowDownload = (record: ProcurementDbRecord) => {
     const p = record.payload;
     const size = PAPER_DIMENSIONS[p?.paperSize || 'a4'];
     const landscape = (p?.orientation || 'portrait') === 'landscape';
@@ -1506,135 +1857,238 @@ const resetZoom = () => setPreviewZoom(100);
     },
   });
 
-  const buildSupabaseRowForTab = (): Record<string, unknown> => {
-    const actor = (createdBy || FIXED_SK_TREASURER).trim();
+  const buildSupabaseRowForTab = (
+    resolvedPrNo?: string,
+    resolvedPoNo?: string
+  ): Record<string, unknown> => {
+    const fullPayload = buildCurrentPayload();
+    const actor = (createdBy || prRequestedBy || 'HON. EFREN F. CORPUZ').trim();
 
-    if (activeTab === 'dv') {
-      const effectiveDvNo =
-        (dvNumber ?? '').trim() ||
-        generateUniqueDocNumber([...usedDocNumbers]);
-      const joinedParticulars =
-        dvItems
-          .map((it) => it.particulars.trim())
-          .filter(Boolean)
-          .join('; ') || 'Disbursement Voucher';
+    if (activeTab === 'pr') {
+      const effectivePrNo = resolvedPrNo || prFormNo;
       return {
         id: recordUuid,
-        dv_number: effectiveDvNo,
+        payload: fullPayload,
+        pr_number: effectivePrNo,
         barangay: 'Kauswagan',
         city: 'Cagayan de Oro City',
         province: 'Misamis Oriental',
-        dv_date: dvDate || new Date().toISOString().slice(0, 10),
-        payee_name: dvPayeeName || 'Payee',
-        payee_address: dvPayeeAddress || null,
-        payee_tin: dvPayeeTin || null,
-        particulars: joinedParticulars,
-        items: dvItems,
-        total_amount: dvTotal,
-        budget_officer_name: FIXED_BUDGET_OFFICER,
-        sk_treasurer_name: FIXED_SK_TREASURER,
-        sk_chairperson_name: FIXED_SK_CHAIRPERSON,
-        received_by_name: dvReceivedBy || null,
-        received_date: dvReceivedDate || null,
-        check_number: dvCheckNo || null,
-        check_date: dvCheckDate || null,
-        bank_name: dvBankName || null,
-        bank_branch: dvBankBranch || null,
-        or_number: dvOrNo || null,
-        or_date: dvOrDate || null,
+        purpose: (prPurpose ?? '').trim() || 'Purchase Request',
+        total_amount: prTotal,
+        amount_in_words: prTotal ? amountToPesoWords(prTotal) : '',
+        items: prItems,
+        requested_by: { name: prRequestedBy, role: prRequestedRole },
+        approved_by: { name: prApprovedBy, role: prApprovedRole },
+        requested_date: prFormDate || null,
+        approved_date: prFormDate || null,
         created_by: actor,
       };
     }
 
-    if (activeTab === 'certification') {
-      const effectiveSkcNo =
-        (skcNumber ?? '').trim() ||
-        generateUniqueDocNumber([...usedDocNumbers]);
+    if (activeTab === 'rfq') {
       return {
         id: recordUuid,
-        skc_number: effectiveSkcNo,
-        skc_date: skcDate || new Date().toISOString().slice(0, 10),
-        barangay: 'Kauswagan',
-        city: 'Cagayan de Oro City',
-        province: 'Misamis Oriental',
-        region: 'Region X',
-        bank_recipient_title: skcBankTitle || 'The Bank Manager',
-        bank_name: skcBankName || 'Bank',
-        bank_address: skcBankAddress || null,
-        check_items: skcCheckItems,
-        total_amount: skcTotal,
-        sk_chairperson_name: FIXED_SK_CHAIRPERSON,
-        signed_by_name: FIXED_SK_TREASURER,
-        signed_by_date: skcDeliveredDate || null,
-        received_by_name: skcReceivedBy || null,
-        received_date: skcReceivedDate || null,
+        payload: fullPayload,
+        pr_number: rfqPrNo || null,
+        date: rfqDate || null,
+        dealer_name: rfqDealer || null,
+        dealer_address: rfqAddress || null,
+        proposal_quotation_title: rfqProposal || null,
+        bac_chairman_name: rfqBacChair || null,
+        items: rfqItems,
+        delivery_period: rfqDeliveryWillBe || null,
+        fob_location: rfqFob || null,
+        fob_destination: rfqFod || null,
         created_by: actor,
       };
     }
 
-    if (activeTab === 'liquidation') {
-      const effectiveLrNo =
-        (lrNumber ?? '').trim() ||
-        generateUniqueDocNumber([...usedDocNumbers]);
+    if (activeTab === 'abstract') {
       return {
         id: recordUuid,
-        lr_number: effectiveLrNo,
-        barangay: 'Kauswagan',
-        city: 'Cagayan de Oro City',
-        province: 'Misamis Oriental',
-        lr_date: lrDate || new Date().toISOString().slice(0, 10),
-        items: lrItems,
-        cash_advance_dv_number: lrCashAdvanceDvNo || null,
-        cash_advance_dv_date: lrCashAdvanceDvDate || null,
-        amount_of_cash_advance: lrCashAdvanceAmount,
-        refund_or_number: lrRefundOrNo || null,
-        refund_or_date: lrRefundOrDate || null,
-        amount_refunded: lrRefundAmount,
-        amount_to_be_reimbursed: lrAmountToBeReimbursed,
-        accountable_official_name: lrAccountableOfficial || null,
-        accountable_official_date: lrAccountableDate || null,
-        sk_chairperson_name: FIXED_SK_CHAIRPERSON,
-        sk_chairperson_date: lrChairpersonDate || null,
-        sk_treasurer_name: FIXED_SK_TREASURER,
-        sk_treasurer_date: lrTreasurerDate || null,
+        pr_number: absPrNo || null,
+        title: absProposal || 'Abstract of Quotation',
+        date: absDated || null,
+        opened_at: absOpened || null,
+        items: absRows,
+        bidders: [absEntity1, absEntity2, absEntity3].filter(Boolean),
+        winning_bidder_name: { label: absWinner },
+        approved_forwarded_by: absForwardedBy,
+        action_committee_taken_by: absActionBy,
+        bac_chairperson: absBacChair,
+        bac_vice_chairperson: absBacViceChair,
+        bac_secretariat: absBacSec,
+        bac_members: [absMem1, absMem2, absMem3, absMem4, absMem5],
         created_by: actor,
       };
     }
 
-    const effectiveRerNo =
-      (rerNumber ?? '').trim() ||
-      generateUniqueDocNumber([...usedDocNumbers]);
+    if (activeTab === 'po') {
+      const effectivePoNo = resolvedPoNo || poNumber;
+      return {
+        id: recordUuid,
+        payload: fullPayload,
+        po_number: effectivePoNo,
+        barangay: 'Kauswagan',
+        city: 'Cagayan de Oro City',
+        province: 'Misamis Oriental',
+        supplier_name: poSupplier || 'Supplier',
+        supplier_address: poAddress || null,
+        supplier_tin: poTin || null,
+        mode_of_procurement: poMode,
+        place_of_delivery: poDeliveryPlace || null,
+        date_of_delivery: toPostgresDate(poDeliveryDate),
+        delivery_term: poDeliveryTerm || null,
+        payment_term: poPaymentTerm || null,
+        items: poItems,
+        total_amount: poTotal,
+        sk_chairperson_name: poChair,
+        conforme_supplier_name: poConforme || null,
+        budget_officer_name: poBudgetOfficer,
+        created_by: actor,
+      };
+    }
+
     return {
       id: recordUuid,
-      rer_number: effectiveRerNo,
+      payload: fullPayload,
       barangay: 'Kauswagan',
       city: 'Cagayan de Oro City',
       province: 'Misamis Oriental',
-      rer_date: rerDate || new Date().toISOString().slice(0, 10),
-      payee_name: rerPayeeName || 'Payee',
-      official_designation: rerOfficialDesignation || 'SK Official',
-      items: rerItems,
-      total_amount: rerTotal,
-      certified_by_name: FIXED_SK_TREASURER,
-      certified_by_date: rerCertifiedDate || null,
-      approved_by_name: FIXED_SK_CHAIRPERSON,
-      approved_by_date: rerApprovedDate || null,
-      created_by: actor,
+      po_number: iarPoNo || null,
+      supplier_name: iarSupplier || 'Supplier',
+      supplier_address: iarAddress || null,
+      invoice_number: iarInvoiceNo || null,
+      invoice_date: iarInvoiceDate || null,
+      air_number: iarAirNo || null,
+      air_date: iarAirDate || null,
+      cntrl_ris_number: iarRisNo || null,
+      cntrl_ris_date: iarRisDate || null,
+      items: iarItems,
+      date_inspected: iarDateInspected || null,
+      is_verified_ok: iarStatus === 'Complete',
+      date_received: iarDateReceived || null,
+      acceptance_status: iarStatus === 'Partial' ? 'partial' : 'accepted',
+      inspector_name: iarTreasurer,
+      inspection_officer_name: iarInspector,
+      created_by: actor || fullPayload.createdBy || null,
     };
   };
 
-  const handleSaveToSupabase = async (): Promise<DisbursementDbRecord[]> => {
+  const handleSaveToSupabase = async (): Promise<ProcurementDbRecord[]> => {
     if (isOfflineNow()) {
       writeAutosaveNow();
       throw new Error(
-        'No internet connection. Changes are saved locally in localStorage.'
+        'No internet connection. Changes are saved locally for your account.'
       );
     }
 
-    const resolvedFinalId = getDefaultFinalIdForCurrentTab();
+    const selectCols =
+      activeTab === 'pr'
+        ? 'id, pr_number, updated_at, created_at'
+        : activeTab === 'po'
+        ? 'id, po_number, updated_at, created_at'
+        : 'id, updated_at, created_at';
+
+    const { data: existingRows, error: fetchError } = await supabase
+      .from(currentTabMeta.tableName as never)
+      .select(selectCols);
+
+    if (fetchError) {
+      throw new Error(fetchError.message);
+    }
+
+    const existingList = (existingRows ?? []) as {
+      id: string;
+      pr_number?: string;
+      po_number?: string;
+      updated_at?: string;
+      created_at?: string;
+    }[];
+
+    const existingSameRecord = existingList.find((r) => r.id === recordUuid);
+
+    if (activeTab === 'abstract') {
+      const linkedPrNo = absPrNo.trim();
+      if (!linkedPrNo) {
+        throw new Error('Select a saved Purchase Request before saving the Abstract of Quotation.');
+      }
+      const { data: parentPr, error: parentPrError } = await supabase
+        .from('purchase_request')
+        .select('pr_number')
+        .eq('pr_number', linkedPrNo)
+        .maybeSingle();
+      if (parentPrError) throw new Error(parentPrError.message);
+      if (!parentPr) {
+        throw new Error(`Purchase Request ${linkedPrNo} does not exist in the database. Save the Purchase Request first, then select it again.`);
+      }
+    }
+
+    if (activeTab === 'iar') {
+      const linkedPoNo = iarPoNo.trim();
+      if (!linkedPoNo) {
+        throw new Error('Select a saved Purchase Order before saving Inspection & Acceptance.');
+      }
+      const { data: parentPo, error: parentPoError } = await supabase
+        .from('purchase_order')
+        .select('po_number')
+        .eq('po_number', linkedPoNo)
+        .maybeSingle();
+      if (parentPoError) throw new Error(parentPoError.message);
+      if (!parentPo) {
+        throw new Error(`Purchase Order ${linkedPoNo} does not exist in the database. Save the Purchase Order first, then select it again.`);
+      }
+    }
+
+    if (
+      existingSameRecord &&
+      loadedUpdatedAt &&
+      existingSameRecord.updated_at &&
+      existingSameRecord.updated_at !== loadedUpdatedAt
+    ) {
+      throw new Error(
+        'Concurrent edit conflict: Another user modified this record while you were editing it. Open Database and load the latest version before saving.'
+      );
+    }
+
+    let resolvedPrNo = prFormNo;
+    let resolvedPoNo = poNumber;
+
+    if (activeTab === 'pr') {
+      const dbPrNos = existingList
+        .filter((r) => r.id !== recordUuid)
+        .map((r) => r.pr_number)
+        .filter((v): v is string => Boolean(v));
+      if (!existingSameRecord && dbPrNos.includes(resolvedPrNo)) {
+        resolvedPrNo = generateUniqueDocNumber([...dbPrNos, ...usedPrNumbers]);
+        setPrFormNo(resolvedPrNo);
+      }
+    }
+
+    if (activeTab === 'po') {
+      const dbPoNos = existingList
+        .filter((r) => r.id !== recordUuid)
+        .map((r) => r.po_number)
+        .filter((v): v is string => Boolean(v));
+      if (!existingSameRecord && dbPoNos.includes(resolvedPoNo)) {
+        resolvedPoNo = generateUniqueDocNumber([...dbPoNos, ...usedPoNumbers]);
+        setPoNumber(resolvedPoNo);
+      }
+    }
+
+    const resolvedFinalId =
+      activeTab === 'pr'
+        ? resolvedPrNo
+        : activeTab === 'po'
+        ? resolvedPoNo
+        : getDefaultFinalIdForCurrentTab();
     setFinalId(resolvedFinalId);
 
-    const supabaseRow = buildSupabaseRowForTab();
+    const supabaseRow = {
+      ...buildSupabaseRowForTab(resolvedPrNo, resolvedPoNo),
+      created_at: existingSameRecord?.created_at ?? new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
     const { error } = await supabase
       .from(currentTabMeta.tableName as never)
       .upsert(supabaseRow as never, { onConflict: 'id' });
@@ -1643,7 +2097,7 @@ const resetZoom = () => setPreviewZoom(100);
       throw new Error(error.message);
     }
 
-    const latestRecords = await loadDisbursementRecordsFromSupabase(false);
+    const latestRecords = await loadProcurementRecordsFromSupabase(false);
     showStatus(
       'success',
       'Saved to Supabase',
@@ -1652,126 +2106,233 @@ const resetZoom = () => setPreviewZoom(100);
     return latestRecords;
   };
 
-  const advanceNumbersAfterSave = (latestRecords: DisbursementDbRecord[]) => {
+  const advanceNumbersAfterSave = (latestRecords: ProcurementDbRecord[]) => {
+    const dbPrNos = latestRecords
+      .filter((r) => r.docType === 'pr' || r.tableName === 'purchase_request')
+      .map((r) => r.finalId || r.payload?.prFormNo)
+      .filter((v): v is string => Boolean(v));
+
+    const dbPoNos = latestRecords
+      .filter((r) => r.docType === 'po' || r.tableName === 'purchase_order')
+      .map((r) => r.finalId || r.payload?.poNumber)
+      .filter((v): v is string => Boolean(v));
+
     const freshUuid = crypto.randomUUID();
     setRecordUuid(freshUuid);
+    setLoadedUpdatedAt(null);
 
-    if (activeTab === 'dv') {
-      const dbDvNos = latestRecords
-        .filter((r) => r.docType === 'dv')
-        .map((r) => r.finalId || r.payload?.dvNumber)
-        .filter((v): v is string => Boolean(v));
-      const nextDvNo = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbDvNos,
-        dvNumber,
-      ]);
-      const freshItems: ParticularLineItem[] = [
-        { id: `dv-${crypto.randomUUID()}`, particulars: '', amount: 0 },
-      ];
-      setUsedDocNumbers((prev) =>
-        Array.from(new Set([...prev, ...dbDvNos, dvNumber, nextDvNo]))
+    if (activeTab === 'pr') {
+      const allUsedPr = Array.from(
+        new Set([...usedPrNumbers, ...dbPrNos, prFormNo])
       );
-      setDvNumber(nextDvNo);
-      setFinalId(nextDvNo);
-      setDvItems(freshItems);
-      writeAutosaveNow(freshUuid, {
-        ...buildCurrentPayload(),
-        dvNumber: nextDvNo,
-        dvItems: freshItems,
-      });
-      return;
-    }
-
-    if (activeTab === 'certification') {
-      const dbSkcNos = latestRecords
-        .filter((r) => r.docType === 'certification')
-        .map((r) => r.finalId || r.payload?.skcNumber)
-        .filter((v): v is string => Boolean(v));
-      const nextSkcNo = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbSkcNos,
-        skcNumber,
-      ]);
-      const freshCheckItems: SkcCheckItem[] = [
+      const nextPrNo = generateUniqueDocNumber(allUsedPr);
+      const freshItems: LineItem[] = [
         {
-          id: `skc-${crypto.randomUUID()}`,
-          accountNo: '',
-          checkNo: '',
-          date: '',
-          payee: '',
-          amount: 0,
-          purpose: '',
+          id: `pr-${crypto.randomUUID()}`,
+          itemNo: '1',
+          qty: 0,
+          unit: 'Pax',
+          description: '',
+          unitCost: 0,
         },
       ];
-      setUsedDocNumbers((prev) =>
-        Array.from(new Set([...prev, ...dbSkcNos, skcNumber, nextSkcNo]))
+
+      setUsedPrNumbers(allUsedPr);
+      setPrFormNo(nextPrNo);
+      setFinalId(nextPrNo);
+      setPrPurpose('');
+      setPrItems(freshItems);
+      writeAutosaveNow(
+        freshUuid,
+        {
+          ...buildCurrentPayload(),
+          prFormNo: nextPrNo,
+          prPurpose: '',
+          prItems: freshItems,
+        },
+        null
       );
-      setSkcNumber(nextSkcNo);
-      setFinalId(nextSkcNo);
-      setSkcCheckItems(freshCheckItems);
-      writeAutosaveNow(freshUuid, {
-        ...buildCurrentPayload(),
-        skcNumber: nextSkcNo,
-        skcCheckItems: freshCheckItems,
-      });
       return;
     }
 
-    if (activeTab === 'liquidation') {
-      const dbLrNos = latestRecords
-        .filter((r) => r.docType === 'liquidation')
-        .map((r) => r.finalId || r.payload?.lrNumber)
-        .filter((v): v is string => Boolean(v));
-      const nextLrNo = generateUniqueDocNumber([
-        ...usedDocNumbers,
-        ...dbLrNos,
-        lrNumber,
-      ]);
-      const freshItems: ParticularLineItem[] = [
-        { id: `lr-${crypto.randomUUID()}`, particulars: '', amount: 0 },
+    if (activeTab === 'rfq') {
+      const nextId = rfqPrNo
+        ? `RFQ-${rfqPrNo}`
+        : `RFQ-${freshUuid.slice(0, 8).toUpperCase()}`;
+      setFinalId(nextId);
+      setRfqDate('');
+      setRfqDealer('');
+      setRfqAddress('');
+      setRfqProposal('');
+      setRfqFod('');
+      setRfqDeliveryWillBe('');
+      setRfqFob('');
+      setRfqGoodItemsUnitYear('');
+      setRfqItems([]);
+      writeAutosaveNow(
+        freshUuid,
+        {
+          ...buildCurrentPayload(),
+          rfqDate: '',
+          rfqDealer: '',
+          rfqAddress: '',
+          rfqProposal: '',
+          rfqFod: '',
+          rfqDeliveryWillBe: '',
+          rfqFob: '',
+          rfqGoodItemsUnitYear: '',
+          rfqItems: [],
+        },
+        null
+      );
+      return;
+    }
+
+    if (activeTab === 'abstract') {
+      const nextId = absPrNo
+        ? `ABS-${absPrNo}`
+        : `ABS-${freshUuid.slice(0, 8).toUpperCase()}`;
+      const freshAbsRows: AbstractRow[] = [
+        {
+          id: `abs-${crypto.randomUUID()}`,
+          itemNo: '1',
+          qty: 0,
+          unit: 'Pax',
+          description: '',
+          bid1: 0,
+          bid2: 0,
+          bid3: 0,
+        },
       ];
-      setUsedDocNumbers((prev) =>
-        Array.from(new Set([...prev, ...dbLrNos, lrNumber, nextLrNo]))
+      setFinalId(nextId);
+      setAbsProposal('');
+      setAbsPrNo('');
+      setAbsDated('');
+      setAbsOpened('');
+      setAbsEntity1('');
+      setAbsEntity2('');
+      setAbsEntity3('');
+      setAbsWinner('');
+      setAbsRows(freshAbsRows);
+      writeAutosaveNow(
+        freshUuid,
+        {
+          ...buildCurrentPayload(),
+          absProposal: '',
+          absPrNo: '',
+          absDated: '',
+          absOpened: '',
+          absEntity1: '',
+          absEntity2: '',
+          absEntity3: '',
+          absWinner: '',
+          absRows: freshAbsRows,
+        },
+        null
       );
-      setLrNumber(nextLrNo);
-      setFinalId(nextLrNo);
-      setLrItems(freshItems);
-      setLrCashAdvanceAmount(0);
-      setLrRefundAmount(0);
-      writeAutosaveNow(freshUuid, {
-        ...buildCurrentPayload(),
-        lrNumber: nextLrNo,
-        lrItems: freshItems,
-        lrCashAdvanceAmount: 0,
-        lrRefundAmount: 0,
-      });
       return;
     }
 
-    const dbRerNos = latestRecords
-      .filter((r) => r.docType === 'rer')
-      .map((r) => r.finalId || r.payload?.rerNumber)
-      .filter((v): v is string => Boolean(v));
-    const nextRerNo = generateUniqueDocNumber([
-      ...usedDocNumbers,
-      ...dbRerNos,
-      rerNumber,
-    ]);
-    const freshRerItems: ParticularLineItem[] = [
-      { id: `rer-${crypto.randomUUID()}`, particulars: '', amount: 0 },
-    ];
-    setUsedDocNumbers((prev) =>
-      Array.from(new Set([...prev, ...dbRerNos, rerNumber, nextRerNo]))
+    if (activeTab === 'po') {
+      const savedPoNo = poNumber;
+      const savedPoItems = poItems;
+      const allUsedPo = Array.from(
+        new Set([...usedPoNumbers, ...dbPoNos, savedPoNo])
+      );
+      const nextPoNo = generateUniqueDocNumber(allUsedPo);
+      const freshPoItems: LineItem[] = [
+        {
+          id: `po-${crypto.randomUUID()}`,
+          itemNo: '1',
+          qty: 0,
+          unit: 'Pax',
+          description: '',
+          unitCost: 0,
+        },
+      ];
+      const nextIarItems: IarItem[] = savedPoItems.map((item, idx) => ({
+        id: `iar-${item.id}-${idx}`,
+        unit: item.unit || 'Pax',
+        description: item.description,
+        qty: item.qty,
+      }));
+
+      setUsedPoNumbers(allUsedPo);
+      setIarPoNo(savedPoNo);
+      if (poSupplier) setIarSupplier(poSupplier);
+      if (poAddress) setIarAddress(poAddress);
+      setIarItems(nextIarItems);
+
+      setFinalId(savedPoNo);
+      setPoSupplier('');
+      setPoAddress('');
+      setPoTin('');
+      setPoDeliveryPlace('');
+      setPoDeliveryDate('');
+      setPoDeliveryTerm('');
+      setPoPaymentTerm('');
+      setPoConforme('');
+      setPoItems(freshPoItems);
+
+      writeAutosaveNow(
+        freshUuid,
+        {
+          ...buildCurrentPayload(),
+          poNumber: nextPoNo,
+          poSupplier: '',
+          poAddress: '',
+          poTin: '',
+          poDeliveryPlace: '',
+          poDeliveryDate: '',
+          poDeliveryTerm: '',
+          poPaymentTerm: '',
+          poConforme: '',
+          poItems: freshPoItems,
+          iarPoNo: savedPoNo,
+          iarSupplier: poSupplier || iarSupplier,
+          iarAddress: poAddress || iarAddress,
+          iarItems: nextIarItems,
+        },
+        null
+      );
+      return;
+    }
+
+    const nextIarId = iarPoNo
+      ? `IAR-${iarPoNo}`
+      : `IAR-${freshUuid.slice(0, 8).toUpperCase()}`;
+    setFinalId(nextIarId);
+    setIarSupplier('');
+    setIarAddress('');
+    setIarInvoiceNo('');
+    setIarInvoiceDate('');
+    setIarAirNo('');
+    setIarAirDate('');
+    setIarRisNo('');
+    setIarRisDate('');
+    setIarDateInspected('');
+    setIarDateReceived('');
+    setIarStatus('Complete');
+    setIarItems([]);
+    writeAutosaveNow(
+      freshUuid,
+      {
+        ...buildCurrentPayload(),
+        iarSupplier: '',
+        iarAddress: '',
+        iarInvoiceNo: '',
+        iarInvoiceDate: '',
+        iarAirNo: '',
+        iarAirDate: '',
+        iarRisNo: '',
+        iarRisDate: '',
+        iarDateInspected: '',
+        iarDateReceived: '',
+        iarStatus: 'Complete',
+        iarItems: [],
+      },
+      null
     );
-    setRerNumber(nextRerNo);
-    setFinalId(nextRerNo);
-    setRerItems(freshRerItems);
-    writeAutosaveNow(freshUuid, {
-      ...buildCurrentPayload(),
-      rerNumber: nextRerNo,
-      rerItems: freshRerItems,
-    });
   };
 
   const handleConfirmSave = () => runSingleFlight(`save:${currentTabMeta.tableName}:${recordUuid}`, async () => {
@@ -1800,11 +2361,123 @@ const resetZoom = () => setPreviewZoom(100);
     }
   });
 
-  const openEditDialog = (rec: DisbursementDbRecord) => {
+  const openEditDialog = (rec: ProcurementDbRecord) => {
     setEditingRecord(rec);
   };
 
-  const handleConfirmEditLoad = async (nextRaw: Record<string, unknown>) => {
+  const buildProcurementEditRow = (
+    rec: ProcurementDbRecord,
+    nextPayload: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const p = nextPayload as unknown as ProcurementPayload;
+    const actor = String(p.createdBy || createdBy || '').trim() || null;
+    const base = { id: rec.id, updated_at: new Date().toISOString() };
+    const payloadBase = { ...base, payload: p };
+
+    if (rec.docType === 'pr') {
+      const items = Array.isArray(p.prItems) ? p.prItems : [];
+      const total = items.reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.unitCost) || 0), 0);
+      return {
+        ...payloadBase,
+        pr_number: p.prFormNo || null,
+        barangay: 'Kauswagan', city: 'Cagayan de Oro City', province: 'Misamis Oriental',
+        purpose: p.prPurpose || 'Purchase Request',
+        total_amount: total,
+        amount_in_words: total ? amountToPesoWords(total) : '',
+        items,
+        requested_by: { name: p.prRequestedBy || '', role: p.prRequestedRole || '' },
+        approved_by: { name: prApprovedBy || FIXED_SK_CHAIRPERSON, role: prApprovedRole },
+        requested_date: p.prFormDate || null,
+        approved_date: p.prFormDate || null,
+        created_by: actor,
+      };
+    }
+
+    if (rec.docType === 'rfq') {
+      return {
+        ...payloadBase,
+        pr_number: p.rfqPrNo || null,
+        date: p.rfqDate || null,
+        dealer_name: p.rfqDealer || null,
+        dealer_address: p.rfqAddress || null,
+        proposal_quotation_title: p.rfqProposal || null,
+        bac_chairman_name: p.rfqBacChair || null,
+        items: Array.isArray(p.rfqItems) ? p.rfqItems : [],
+        delivery_period: p.rfqDeliveryWillBe || null,
+        fob_location: p.rfqFob || null,
+        fob_destination: p.rfqFod || null,
+        created_by: actor,
+      };
+    }
+
+    if (rec.docType === 'abstract') {
+      return {
+        ...base,
+        pr_number: p.absPrNo || null,
+        title: p.absProposal || 'Abstract of Quotation',
+        date: p.absDated || null,
+        opened_at: p.absOpened || null,
+        items: Array.isArray(p.absRows) ? p.absRows : [],
+        bidders: [p.absEntity1, p.absEntity2, p.absEntity3].filter(Boolean),
+        winning_bidder_name: { label: p.absWinner || '' },
+        approved_forwarded_by: FIXED_ABS_FORWARDED,
+        action_committee_taken_by: FIXED_ABS_ACTION,
+        bac_chairperson: FIXED_ABS_BAC_CHAIR,
+        bac_vice_chairperson: FIXED_ABS_BAC_VICE_CHAIR,
+        bac_secretariat: FIXED_ABS_BAC_SEC,
+        bac_members: [FIXED_ABS_MEM_1, FIXED_ABS_MEM_2, FIXED_ABS_MEM_3, FIXED_ABS_MEM_4, FIXED_ABS_MEM_5],
+        created_by: actor,
+      };
+    }
+
+    if (rec.docType === 'po') {
+      const items = Array.isArray(p.poItems) ? p.poItems : [];
+      const total = items.reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.unitCost) || 0), 0);
+      return {
+        ...payloadBase,
+        po_number: p.poNumber || null,
+        barangay: 'Kauswagan', city: 'Cagayan de Oro City', province: 'Misamis Oriental',
+        supplier_name: p.poSupplier || 'Supplier',
+        supplier_address: p.poAddress || null,
+        supplier_tin: p.poTin || null,
+        mode_of_procurement: p.poMode || 'Shopping',
+        place_of_delivery: p.poDeliveryPlace || null,
+        date_of_delivery: toPostgresDate(p.poDeliveryDate),
+        delivery_term: p.poDeliveryTerm || null,
+        payment_term: p.poPaymentTerm || null,
+        items,
+        total_amount: total,
+        sk_chairperson_name: poChair,
+        conforme_supplier_name: p.poConforme || null,
+        budget_officer_name: p.poBudgetOfficer || FIXED_PO_BUDGET_OFFICER,
+        created_by: actor,
+      };
+    }
+
+    return {
+      ...payloadBase,
+      barangay: 'Kauswagan', city: 'Cagayan de Oro City', province: 'Misamis Oriental',
+      po_number: p.iarPoNo || null,
+      supplier_name: p.iarSupplier || 'Supplier',
+      supplier_address: p.iarAddress || null,
+      invoice_number: p.iarInvoiceNo || null,
+      invoice_date: p.iarInvoiceDate || null,
+      air_number: p.iarAirNo || null,
+      air_date: p.iarAirDate || null,
+      cntrl_ris_number: p.iarRisNo || null,
+      cntrl_ris_date: p.iarRisDate || null,
+      items: Array.isArray(p.iarItems) ? p.iarItems : [],
+      date_inspected: p.iarDateInspected || null,
+      is_verified_ok: p.iarStatus === 'Complete',
+      date_received: p.iarDateReceived || null,
+      acceptance_status: p.iarStatus === 'Partial' ? 'partial' : 'accepted',
+      inspector_name: p.iarTreasurer || FIXED_IAR_TREASURER,
+      inspection_officer_name: p.iarInspector || FIXED_IAR_INSPECTOR,
+      created_by: actor,
+    };
+  };
+
+  const handleConfirmEditLoad = async (nextPayload: Record<string, unknown>) => {
     if (!editingRecord) return;
     const rec = editingRecord;
     setIsSavingRecordEdit(true);
@@ -1819,16 +2492,15 @@ const resetZoom = () => setPreviewZoom(100);
         .maybeSingle();
       if (profileError) throw new Error(profileError.message);
       const editedBy = String(editorProfile?.full_name || user.email || user.id).trim();
-      const protectedKeys = new Set(['id', 'created_at', 'updated_at', 'print_count', 'download_count', 'is_archived']);
-      const updateRow = Object.fromEntries(Object.entries(nextRaw).filter(([key]) => !protectedKeys.has(key.toLowerCase())));
+      const updateRow = buildProcurementEditRow(rec, nextPayload);
       updateRow.edited_by = editedBy;
       updateRow.edited_by_id = user.id;
       const { error } = await (supabase as any)
         .from(rec.tableName)
-        .update({ ...updateRow, updated_at: new Date().toISOString() })
+        .update(updateRow)
         .eq('id', rec.id);
       if (error) throw new Error(error.message);
-      await loadDisbursementRecordsFromSupabase(false);
+      await loadProcurementRecordsFromSupabase(false);
       setEditingRecord(null);
       showStatus('success', 'Document Updated', `${rec.finalId || 'Record'} was updated in the database.`);
     } catch (error) {
@@ -1850,10 +2522,10 @@ const resetZoom = () => setPreviewZoom(100);
       const rec = deletingRecord;
       await setDatabaseRecordArchived(rec.tableName, rec.id, true);
       await logArchiveActivity({ tableName: rec.tableName, recordId: rec.id, recordRef: rec.finalId, title: rec.title });
-      await loadDisbursementRecordsFromSupabase(false);
+      await loadProcurementRecordsFromSupabase(false);
       if (viewingRecord?.id === rec.id) setViewingRecord(null);
       setDeletingRecord(null);
-      showStatus('success', 'Record Archived', `${rec.docType === 'dv' ? rec.payload.dvNumber : rec.docType === 'certification' ? rec.payload.skcNumber : rec.docType === 'liquidation' ? rec.payload.lrNumber : rec.payload.rerNumber || ''} was archived and hidden from SK Desk. The original document remains in Supabase.`);
+      showStatus('success', 'Record Archived', `${rec.docType === 'pr' ? rec.payload.prFormNo : rec.docType === 'rfq' ? rec.payload.rfqPrNo : rec.docType === 'abstract' ? rec.payload.absPrNo : rec.docType === 'po' ? rec.payload.poNumber : rec.payload.iarPoNo || ''} was archived and hidden from SK Desk. The original document remains in Supabase.`);
     } catch (err) {
       setDeletingRecord(null);
       showStatus('error', 'Archive Failed', 'Could not archive the record.', err instanceof Error ? err.message : 'Please try again.');
@@ -1864,117 +2536,305 @@ const resetZoom = () => setPreviewZoom(100);
 
 
 
-  const renderParticularsTable = (
-    items: ParticularLineItem[],
-    setItems: React.Dispatch<React.SetStateAction<ParticularLineItem[]>>,
-    prefix: string,
-    label = 'Particulars & Amounts'
+  const syncCurrentPrRecord = (
+    nextItems: LineItem[],
+    nextDate = prFormDate,
+    nextPurpose = prPurpose,
+    nextBy = prRequestedBy,
+    nextRole = prRequestedRole
   ) => {
-    const addRow = () =>
-      setItems((prev) => [
-        ...prev,
-        { id: `${prefix}-${crypto.randomUUID()}`, particulars: '', amount: 0 },
-      ]);
+    setPrRecords((prev) => {
+      const updatedRecord: PurchaseRequestRecord = {
+        prNo: prFormNo,
+        date: nextDate,
+        purpose: nextPurpose,
+        requestedBy: nextBy,
+        requestedRole: nextRole,
+        items: nextItems,
+      };
+      const exists = prev.some((r) => r.prNo === prFormNo);
+      if (exists) {
+        return prev.map((r) => (r.prNo === prFormNo ? updatedRecord : r));
+      }
+      return [...prev, updatedRecord];
+    });
+  };
 
-    const updateRow = <K extends keyof ParticularLineItem>(
+  const handleCreateNewPrNumber = () => {
+    const allUsed = Array.from(
+      new Set([...usedPrNumbers, ...availableDbPrNumbers, prFormNo])
+    );
+    const nextPrNo = generateUniqueDocNumber(allUsed);
+    setUsedPrNumbers(allUsed);
+    setRecordUuid(crypto.randomUUID());
+    setLoadedUpdatedAt(null);
+    setFinalId(nextPrNo);
+    setPrRecords((prev) => {
+      const currentSaved: PurchaseRequestRecord = {
+        prNo: prFormNo,
+        date: prFormDate,
+        purpose: prPurpose,
+        requestedBy: prRequestedBy,
+        requestedRole: prRequestedRole,
+        items: prItems,
+      };
+      const withoutCurrent = prev.filter((r) => r.prNo !== prFormNo);
+      const freshRecord: PurchaseRequestRecord = {
+        prNo: nextPrNo,
+        date: prFormDate,
+        purpose: '',
+        requestedBy: prRequestedBy,
+        requestedRole: prRequestedRole,
+        items: [
+          {
+            id: `pr-${crypto.randomUUID()}`,
+            itemNo: '1',
+            qty: 1,
+            unit: 'Pax',
+            description: '',
+            unitCost: 0,
+          },
+        ],
+      };
+      setPrItems(freshRecord.items);
+      setPrPurpose(freshRecord.purpose);
+      return [...withoutCurrent, currentSaved, freshRecord];
+    });
+    setPrFormNo(nextPrNo);
+  };
+
+  const handleSelectRfqPrNumber = (selectedPrNo: string) => {
+    setRfqPrNo(selectedPrNo);
+    const dbMatch = savedDbPrRecords.find(
+      (rec) => (rec.finalId || rec.payload?.prFormNo) === selectedPrNo
+    );
+    const localMatch = prRecords.find((record) => record.prNo === selectedPrNo);
+    const selectedItems = dbMatch?.payload?.prItems ?? localMatch?.items;
+
+    if (selectedItems) {
+      setRfqItems(
+        selectedItems.map((item, idx) => ({
+          id: `rfq-${item.id}-${idx}`,
+          itemNo: item.itemNo || String(idx + 1),
+          qty: item.qty,
+          unit: item.unit || 'Pax',
+          description: item.description,
+        }))
+      );
+    } else {
+      setRfqItems([{ id: `rfq-empty-${crypto.randomUUID()}`, itemNo: '1', qty: 0, unit: 'Pax', description: '' }]);
+    }
+  };
+
+  const handleCreateNewPoNumber = () => {
+    const dbPoNos = dbRecords
+      .filter((r) => r.docType === 'po' || r.tableName === 'purchase_order')
+      .map((r) => r.finalId || r.payload?.poNumber)
+      .filter((v): v is string => Boolean(v));
+    const allUsed = Array.from(
+      new Set([...usedPoNumbers, ...dbPoNos, poNumber])
+    );
+    const nextPoNo = generateUniqueDocNumber(allUsed);
+    setUsedPoNumbers(allUsed);
+    setRecordUuid(crypto.randomUUID());
+    setLoadedUpdatedAt(null);
+    setFinalId(nextPoNo);
+    setPoNumber(nextPoNo);
+  };
+
+  const handleStartNewCurrentDocument = () => {
+    if (activeTab === 'pr') {
+      handleCreateNewPrNumber();
+      return;
+    }
+    if (activeTab === 'po') {
+      handleCreateNewPoNumber();
+      return;
+    }
+
+    const nextUuid = crypto.randomUUID();
+    setRecordUuid(nextUuid);
+    setLoadedUpdatedAt(null);
+    const nextFinalId = activeTab === 'rfq'
+      ? (rfqPrNo ? `RFQ-${rfqPrNo}` : `RFQ-${nextUuid.slice(0, 8).toUpperCase()}`)
+      : activeTab === 'abstract'
+        ? (absPrNo ? `ABS-${absPrNo}` : `ABS-${nextUuid.slice(0, 8).toUpperCase()}`)
+        : (iarPoNo ? `IAR-${iarPoNo}` : `IAR-${nextUuid.slice(0, 8).toUpperCase()}`);
+    setFinalId(nextFinalId);
+  };
+
+  const handleSelectIarPoNumber = (selectedPoNo: string) => {
+    setIarPoNo(selectedPoNo);
+    const dbPoMatch = savedDbPoRecords.find(
+      (rec) => (rec.finalId || rec.payload?.poNumber) === selectedPoNo
+    );
+
+    if (dbPoMatch?.payload) {
+      setIarSupplier(dbPoMatch.payload.poSupplier || '');
+      setIarAddress(dbPoMatch.payload.poAddress || '');
+      setIarItems(
+        Array.isArray(dbPoMatch.payload.poItems)
+          ? dbPoMatch.payload.poItems.map((item, idx) => ({
+              id: `iar-${item.id}-${idx}`,
+              unit: item.unit || 'Pax',
+              description: item.description,
+              qty: item.qty,
+            }))
+          : []
+      );
+    } else if (selectedPoNo === poNumber) {
+      setIarSupplier(poSupplier || '');
+      setIarAddress(poAddress || '');
+      setIarItems(
+        poItems.map((item, idx) => ({
+          id: `iar-${item.id}-${idx}`,
+          unit: item.unit || 'Pax',
+          description: item.description,
+          qty: item.qty,
+        }))
+      );
+    }
+  };
+
+  const InlineEditable = ({
+    value,
+    onChange,
+    placeholder = '',
+    className = '',
+  }: {
+    value: string;
+    onChange: (next: string) => void;
+    placeholder?: string;
+    className?: string;
+  }) => {
+    const handleCommit = (e: React.FormEvent<HTMLSpanElement>) => {
+      onChange(e.currentTarget.textContent ?? '');
+    };
+
+    return (
+      <span
+        contentEditable
+        suppressContentEditableWarning
+        onInput={handleCommit}
+        onBlur={handleCommit}
+        data-placeholder={placeholder}
+        className={`inline-block min-w-8 rounded-xs px-0.5 outline-none transition hover:bg-sky-100/80 focus:bg-sky-100 focus:ring-1 focus:ring-sky-500 empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 ${className}`}
+      >
+        {value}
+      </span>
+    );
+  };
+
+  const renderUnitSelect = (
+    value: string,
+    onChange: (nextUnit: string) => void,
+    className = ''
+  ) => {
+    const normalizedOptions =
+      value && !BASIC_UNITS.includes(value) ? [value, ...BASIC_UNITS] : BASIC_UNITS;
+    return (
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`w-full rounded-md border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-800 focus:border-sky-500 focus:outline-none ${className}`}>
+        <option value="" disabled hidden>Select unit</option>
+        {normalizedOptions.map((u) => (
+          <option key={u} value={u}>
+            {u}
+          </option>
+        ))}
+      </select>
+    );
+  };
+
+  const renderBarangayHeader = (formTitle: string) => (
+    <div className="text-center leading-snug mb-4">
+      <p className="text-xs text-slate-900">Republic of the Philippines</p>
+      <p className="text-xs text-slate-900">City of Cagayan de Oro</p>
+      <p className="text-xs font-bold uppercase text-slate-950">
+        SK BARANGAY KAUSWAGAN
+      </p>
+      <p className="mt-0.5 text-sm font-bold uppercase text-slate-950">
+        {formTitle}
+      </p>
+    </div>
+  );
+
+  const renderLineItemInputs = (
+    items: LineItem[],
+    setItems: React.Dispatch<React.SetStateAction<LineItem[]>>,
+    prefix: string,
+    onAfterChange?: (updatedItems: LineItem[]) => void
+  ) => {
+    const addItem = () =>
+      setItems((prev) => {
+        const next = [
+          ...prev,
+          {
+            id: `${prefix}-${crypto.randomUUID()}`,
+            itemNo: String(prev.length + 1),
+            qty: 1,
+            unit: 'Pax',
+            description: '',
+            unitCost: 0,
+          },
+        ];
+        onAfterChange?.(next);
+        return next;
+      });
+
+    const updateItem = <K extends keyof LineItem>(
       id: string,
       key: K,
-      val: ParticularLineItem[K]
+      val: LineItem[K]
     ) =>
-      setItems((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, [key]: val } : r))
-      );
+      setItems((prev) => {
+        const next = prev.map((item) =>
+          item.id === id ? { ...item, [key]: val } : item
+        );
+        onAfterChange?.(next);
+        return next;
+      });
 
-    const removeRow = (id: string) =>
-      setItems((prev) =>
-        prev.length > 1 ? prev.filter((r) => r.id !== id) : prev
-      );
+    const removeItem = (id: string) =>
+      setItems((prev) => {
+        if (prev.length <= 1) return prev;
+        const next = prev.filter((item) => item.id !== id);
+        onAfterChange?.(next);
+        return next;
+      });
 
     return (
       <div className="space-y-2 pt-2 border-t border-slate-200">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-800">
-            {label} ({items.length})
+            Schedule / Items ({items.length})
           </span>
           <button
             type="button"
-            onClick={addRow}
+            onClick={addItem}
             className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 transition cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add Row</span>
           </button>
         </div>
-        <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white">
-          <table className="w-full border-collapse text-xs">
-            <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
-              <tr>
-                <th className="px-2.5 py-2 text-left font-semibold">
-                  Particulars
-                </th>
-                <th className="px-2 py-2 text-right font-semibold w-28">
-                  Amount
-                </th>
-                <th className="px-2 py-2 w-8" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {items.map((row) => (
-                <tr key={row.id}>
-                  <td className="px-2 py-1.5">
-                    <input
-                      type="text"
-                      value={row.particulars}
-                      placeholder="Enter transaction details"
-                      onChange={(e) =>
-                        updateRow(row.id, 'particulars', e.target.value)
-                      }
-                      onFocus={(e) =>
-                        openFloatingInput(
-                          e.currentTarget,
-                          'text',
-                          row.particulars,
-                          (next) => updateRow(row.id, 'particulars', next)
-                        )
-                      }
-                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <input
-                      type="number"
-                      value={row.amount === 0 ? '' : row.amount}
-                      placeholder="0.00"
-                      onChange={(e) =>
-                        updateRow(row.id, 'amount', Number(e.target.value))
-                      }
-                      onFocus={(e) =>
-                        openFloatingInput(
-                          e.currentTarget,
-                          'number',
-                          row.amount,
-                          (next) => updateRow(row.id, 'amount', Number(next)),
-                          'right'
-                        )
-                      }
-                      className="w-full rounded border border-slate-300 px-2 py-1 text-right text-xs"
-                    />
-                  </td>
-                  <td className="px-1.5 py-1.5 text-center">
-                    {items.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeRow(row.id)}
-                        className="rounded p-1 text-rose-500 hover:bg-rose-50 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+        <div className="max-h-96 space-y-2 overflow-y-auto">
+          {items.map((row, index) => (
+            <details key={row.id} open={index === 0} className="group rounded-lg border border-slate-200 bg-white">
+              <summary className="flex cursor-pointer list-none items-center gap-2 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 marker:hidden [&::-webkit-details-marker]:hidden"><ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-open:rotate-90" strokeWidth={1.5} /><span className="flex-1">Item {index + 1}</span><span className="truncate text-[10px] font-normal text-slate-500">{row.description || 'New item'}</span></summary>
+              <div className="space-y-2 border-t border-slate-100 p-3">
+                <div className="grid grid-cols-3 gap-2">
+                  <label>Quantity<input type="number" min="0" value={row.qty ?? ''} onChange={(e) => updateItem(row.id, 'qty', Number(e.target.value))} className="mt-1 w-full" placeholder="0" /></label>
+                  <label>Unit{renderUnitSelect(row.unit, (unit) => updateItem(row.id, 'unit', unit))}</label>
+                  <label>Unit Cost<input type="number" min="0" value={row.unitCost || ''} onChange={(e) => updateItem(row.id, 'unitCost', Number(e.target.value))} className="mt-1 w-full" placeholder="0" /></label>
+                </div>
+                <label>Description<input value={row.description ?? ''} onChange={(e) => updateItem(row.id, 'description', e.target.value)} placeholder="Enter a description" className="mt-1 w-full" /></label>
+                <div className="flex justify-end"><button type="button" onClick={() => removeItem(row.id)} disabled={items.length <= 1} className="rounded border border-rose-200 px-2 py-1 text-[10px] text-rose-700 disabled:opacity-40">Remove item</button></div>
+              </div>
+            </details>
+          ))}
         </div>
       </div>
     );
@@ -1982,13 +2842,13 @@ const resetZoom = () => setPreviewZoom(100);
 
   const renderFormInputs = () => {
     switch (activeTab) {
-      case 'dv':
+      case 'pr':
         return (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
             <div className="grid grid-cols-2 gap-2.5">
               <GeneratedNumberField
-                label="DV No."
-                value={dvNumber}
+                label="P.R No."
+                value={prFormNo}
               />
               <div>
                 <label className="block text-xs font-medium text-slate-700">
@@ -1998,35 +2858,515 @@ const resetZoom = () => setPreviewZoom(100);
                   type="text"
                   inputMode="numeric"
                   placeholder="Enter date, e.g. 2026-12-09"
-                  value={dvDate}
+                  value={prFormDate}
+                  onChange={(e) => {
+                    const val = formatAutoDashDate(e.target.value);
+                    setPrFormDate(val);
+                    syncCurrentPrRecord(prItems, val);
+                  }}
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Purpose
+              </label>
+              <input
+                type="text"
+                value={prPurpose}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPrPurpose(val);
+                  syncCurrentPrRecord(prItems, prFormDate, val);
+                }}
+                onFocus={(e) =>
+                  openFloatingInput(e.currentTarget, 'text', prPurpose, (next) => {
+                    setPrPurpose(next);
+                    syncCurrentPrRecord(prItems, prFormDate, next);
+                  })
+                }
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter the reason for this purchase request"
+              />
+            </div>
+
+            <div className="order-last">
+              <label className="block text-xs font-medium text-slate-700">
+                Requested By
+              </label>
+              <SignatoryNameInput value={prRequestedBy} onChange={(e) => { setPrRequestedBy(e.target.value); syncCurrentPrRecord(prItems, prFormDate, prPurpose, e.target.value, prRequestedRole); }} onSelectProfile={(profile) => { const nextRole = profile.position || prRequestedRole; setPrRequestedBy(profile.full_name); setPrRequestedRole(nextRole); syncCurrentPrRecord(prItems, prFormDate, prPurpose, profile.full_name, nextRole); }} placeholder="Type a name or select a registered official" className="mt-1 w-full" />
+              <p className="mt-1 text-[10px] text-slate-500">{prRequestedRole || 'Position fills automatically'}</p>
+            </div>
+
+            {renderLineItemInputs(prItems, setPrItems, 'pr', (nextItems) =>
+              syncCurrentPrRecord(nextItems)
+            )}
+          </div>
+        );
+
+      case 'rfq':
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Purchase Request No.
+                </label>
+                <select
+                  value={rfqPrNo}
+                  onChange={(e) => handleSelectRfqPrNumber(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800">
+                  <option value="">Select a saved purchase request number</option>
+                  {rfqPrNo && !availableDbPrNumbers.includes(rfqPrNo) && (
+                    <option value={rfqPrNo}>{rfqPrNo}</option>
+                  )}
+                  {availableDbPrNumbers.map((num) => (
+                    <option key={num} value={num}>
+                      {num}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Date (YYYY-MM-DD)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={rfqDate}
                   onChange={(e) =>
-                    setDvDate(formatAutoDashDate(e.target.value))
+                    setRfqDate(formatAutoDashDate(e.target.value))
                   }
                   className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                 />
               </div>
             </div>
-
             <div>
               <label className="block text-xs font-medium text-slate-700">
-                Payee
+                Dealer
               </label>
               <input
                 type="text"
-                value={dvPayeeName}
-                onChange={(e) => setDvPayeeName(e.target.value)}
+                value={rfqDealer}
+                onChange={(e) => setRfqDealer(e.target.value)}
+                onFocus={(e) =>
+                  openFloatingInput(e.currentTarget, 'text', rfqDealer, (next) =>
+                    setRfqDealer(next)
+                  )
+                }
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter dealer or supplier name"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Address
+              </label>
+              <input
+                type="text"
+                value={rfqAddress}
+                onChange={(e) => setRfqAddress(e.target.value)}
                 onFocus={(e) =>
                   openFloatingInput(
                     e.currentTarget,
                     'text',
-                    dvPayeeName,
-                    (next) => setDvPayeeName(next)
+                    rfqAddress,
+                    (next) => setRfqAddress(next)
                   )
                 }
-                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter payee name"
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier address"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Proposal / Quotation
+              </label>
+              <input
+                type="text"
+                value={rfqProposal}
+                onChange={(e) => setRfqProposal(e.target.value)}
+                onFocus={(e) =>
+                  openFloatingInput(
+                    e.currentTarget,
+                    'text',
+                    rfqProposal,
+                    (next) => setRfqProposal(next)
+                  )
+                }
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter quotation or proposal details"
               />
             </div>
 
+            <div className="space-y-2 pt-2 border-t border-slate-200">
+              <span className="block text-xs font-semibold text-slate-800">
+                Quotation Blank Fields
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    FOD Blank
+                  </label>
+                  <input
+                    type="text"
+                    value={rfqFod}
+                    onChange={(e) => setRfqFod(e.target.value)}
+                    onFocus={(e) =>
+                      openFloatingInput(
+                        e.currentTarget,
+                        'text',
+                        rfqFod,
+                        (next) => setRfqFod(next)
+                      )
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter free-on-delivery details"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    Delivery Will Be Blank
+                  </label>
+                  <input
+                    type="text"
+                    value={rfqDeliveryWillBe}
+                    onChange={(e) => setRfqDeliveryWillBe(e.target.value)}
+                    onFocus={(e) =>
+                      openFloatingInput(
+                        e.currentTarget,
+                        'text',
+                        rfqDeliveryWillBe,
+                        (next) => setRfqDeliveryWillBe(next)
+                      )
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter expected delivery schedule"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    FOB Blank
+                  </label>
+                  <input
+                    type="text"
+                    value={rfqFob}
+                    onChange={(e) => setRfqFob(e.target.value)}
+                    onFocus={(e) =>
+                      openFloatingInput(
+                        e.currentTarget,
+                        'text',
+                        rfqFob,
+                        (next) => setRfqFob(next)
+                      )
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter free-on-board details"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    Good Items/Unit Year Blank
+                  </label>
+                  <input
+                    type="text"
+                    value={rfqGoodItemsUnitYear}
+                    onChange={(e) => setRfqGoodItemsUnitYear(e.target.value)}
+                    onFocus={(e) =>
+                      openFloatingInput(
+                        e.currentTarget,
+                        'text',
+                        rfqGoodItemsUnitYear,
+                        (next) => setRfqGoodItemsUnitYear(next)
+                      )
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter goods, unit, and year details"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                <span>Quotation Schedule Items ({rfqItems.length})</span>
+                <span className="text-slate-500 font-normal">
+                  Cost left blank for supplier
+                </span>
+              </div>
+              {rfqItems.length === 0 ? (
+                <p className="text-[11px] text-slate-500 py-1">
+                  Save a Purchase Request first to load its items here.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 text-[11px]">
+                  {rfqItems.map((it) => (
+                    <div
+                      key={it.id}
+                      className="py-1 flex items-center justify-between gap-2 text-slate-700"
+                    >
+                      <span className="truncate">
+                        #{it.itemNo || '1'} • {it.description || 'Untitled Item'}
+                      </span>
+                      <span className="shrink-0 font-medium">
+                        {it.qty || ''} {it.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+
+      case 'abstract': {
+        const addAbsRow = () =>
+          setAbsRows((prev) => [
+            ...prev,
+            {
+              id: `abs-${crypto.randomUUID()}`,
+              itemNo: String(prev.length + 1),
+              qty: 0,
+              unit: 'Pax',
+              description: '',
+              bid1: 0,
+              bid2: 0,
+              bid3: 0,
+            },
+          ]);
+
+        const updateAbsRow = <K extends keyof AbstractRow>(
+          id: string,
+          key: K,
+          val: AbstractRow[K]
+        ) =>
+          setAbsRows((prev) =>
+            prev.map((r) => (r.id === id ? { ...r, [key]: val } : r))
+          );
+
+        const removeAbsRow = (id: string) =>
+          setAbsRows((prev) =>
+            prev.length > 1
+              ? prev.filter((r) => r.id !== id).map((row, index) => ({ ...row, itemNo: String(index + 1) }))
+              : prev
+          );
+
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Abstract Of Proposal
+                </label>
+                <input
+                  type="text"
+                  value={absProposal}
+                  onChange={(e) => setAbsProposal(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      absProposal,
+                      (next) => setAbsProposal(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter proposal title or details"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Per P.R No.
+                </label>
+                <select
+                  value={absPrNo}
+                  onChange={(e) => setAbsPrNo(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  <option value="">Select a saved purchase request</option>
+                  {availableDbPrNumbers.map((number) => (
+                    <option key={number} value={number}>{number}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Dated (YYYY-MM-DD)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={absDated}
+                  onChange={(e) =>
+                    setAbsDated(formatAutoDashDate(e.target.value))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Date/Time Opened
+                </label>
+                <input
+                  type="text"
+                  value={absOpened}
+                  onChange={(e) => setAbsOpened(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter opening date and time"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700">
+                  Entity 1
+                </label>
+                <input
+                  type="text"
+                  value={absEntity1}
+                  onChange={(e) => setAbsEntity1(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      absEntity1,
+                      (next) => setAbsEntity1(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter first bidder or supplier name"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700">
+                  Entity 2
+                </label>
+                <input
+                  type="text"
+                  value={absEntity2}
+                  onChange={(e) => setAbsEntity2(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      absEntity2,
+                      (next) => setAbsEntity2(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter second bidder or supplier name"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700">
+                  Entity 3
+                </label>
+                <input
+                  type="text"
+                  value={absEntity3}
+                  onChange={(e) => setAbsEntity3(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      absEntity3,
+                      (next) => setAbsEntity3(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter third bidder or supplier name"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Winning Bidder
+              </label>
+              <input
+                type="text"
+                value={absWinner}
+                onChange={(e) => setAbsWinner(e.target.value)}
+                onFocus={(e) =>
+                  openFloatingInput(
+                    e.currentTarget,
+                    'text',
+                    absWinner,
+                    (next) => setAbsWinner(next)
+                  )
+                }
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter winning supplier name"
+              />
+            </div>
+
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800">
+                  Abstract Items ({absRows.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={addAbsRow}
+                  className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 transition cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Item</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {absRows.map((row, index) => (
+                  <StandardEntryAccordion
+                    key={row.id}
+                    title={`Item ${index + 1} · ${row.description || 'New quotation item'}`}
+                    subtitle={`3 bidders`}
+                    defaultOpen={index === 0}
+                    onRemove={absRows.length > 1 ? () => removeAbsRow(row.id) : undefined}
+                  >
+                    <div className="grid grid-cols-[0.7fr_1fr_1.2fr] gap-2">
+                      <label className="text-[11px] font-medium text-slate-700">Item Number<input type="text" value={String(index + 1)} readOnly className="mt-1 w-full bg-slate-50 text-slate-600"  placeholder="Item number"/></label>
+                      <label className="text-[11px] font-medium text-slate-700">Quantity<input type="number" min="0" value={row.qty || ''} onChange={(event) => updateAbsRow(row.id, 'qty', Number(event.target.value))} className="mt-1 w-full" placeholder="0" /></label>
+                      <label className="text-[11px] font-medium text-slate-700">Unit{renderUnitSelect(row.unit, (unit) => updateAbsRow(row.id, 'unit', unit))}</label>
+                    </div>
+                    <label className="block text-[11px] font-medium text-slate-700">Description<input type="text" value={row.description} onChange={(event) => updateAbsRow(row.id, 'description', event.target.value)} placeholder="Enter item description" className="mt-1 w-full" /></label>
+                    <label className="block text-[11px] font-medium text-slate-700">Bidder 1 — {absEntity1 || 'Supplier'}<input type="number" min="0" step="0.01" value={row.bid1 || ''} onChange={(event) => updateAbsRow(row.id, 'bid1', Number(event.target.value))} className="mt-1 w-full" placeholder="0" /></label>
+                    <label className="block text-[11px] font-medium text-slate-700">Bidder 2 — {absEntity2 || 'Supplier'}<input type="number" min="0" step="0.01" value={row.bid2 || ''} onChange={(event) => updateAbsRow(row.id, 'bid2', Number(event.target.value))} className="mt-1 w-full" placeholder="0" /></label>
+                    <label className="block text-[11px] font-medium text-slate-700">Bidder 3 — {absEntity3 || 'Supplier'}<input type="number" min="0" step="0.01" value={row.bid3 || ''} onChange={(event) => updateAbsRow(row.id, 'bid3', Number(event.target.value))} className="mt-1 w-full" placeholder="0" /></label>
+                  </StandardEntryAccordion>
+                ))}
+              </div>
+            </section>
+          </div>
+        );
+      }
+
+      case 'po':
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <GeneratedNumberField
+                label="PO No."
+                value={poNumber}
+              />
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Date (YYYY-MM-DD)
+                </label>
+                <input
+                  type="date"
+                  value={toPostgresDate(poDate) || ''}
+                  onChange={(e) => setPoDate(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter date, e.g. 2026-12-09"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Supplier
+              </label>
+              <input
+                type="text"
+                value={poSupplier}
+                onChange={(e) => setPoSupplier(e.target.value)}
+                onFocus={(e) =>
+                  openFloatingInput(
+                    e.currentTarget,
+                    'text',
+                    poSupplier,
+                    (next) => setPoSupplier(next)
+                  )
+                }
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier name"
+              />
+            </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-medium text-slate-700">
@@ -2034,9 +3374,17 @@ const resetZoom = () => setPreviewZoom(100);
                 </label>
                 <input
                   type="text"
-                  value={dvPayeeAddress}
-                  onChange={(e) => setDvPayeeAddress(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter payee address"
+                  value={poAddress}
+                  onChange={(e) => setPoAddress(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      poAddress,
+                      (next) => setPoAddress(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier address"
                 />
               </div>
               <div>
@@ -2045,1350 +3393,1387 @@ const resetZoom = () => setPreviewZoom(100);
                 </label>
                 <input
                   type="text"
-                  value={dvPayeeTin}
-                  onChange={(e) => setDvPayeeTin(e.target.value)}
+                  value={poTin}
+                  onChange={(e) => setPoTin(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(e.currentTarget, 'text', poTin, (next) =>
+                      setPoTin(next)
+                    )
+                  }
                   className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter tax identification number"
                 />
               </div>
             </div>
-
-            {renderParticularsTable(dvItems, setDvItems, 'dv')}
-
-            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Received By (Payee/Rep)
-                </label>
-                <input
-                  type="text"
-                  value={dvReceivedBy}
-                  onChange={(e) => setDvReceivedBy(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter name of the person who received the payment"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Received Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={dvReceivedDate}
-                  onChange={(e) =>
-                    setDvReceivedDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Check No.
-                </label>
-                <input
-                  type="text"
-                  value={dvCheckNo}
-                  onChange={(e) => setDvCheckNo(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter check number"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Check Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={dvCheckDate}
-                  onChange={(e) =>
-                    setDvCheckDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Bank Name
+                <label className="block text-xs font-medium text-slate-700">
+                  Mode of Procurement
                 </label>
                 <select
-                  value={
-                    PHILIPPINE_BANK_OPTIONS.includes(
-                      dvBankName as (typeof PHILIPPINE_BANK_OPTIONS)[number]
+                  value={poMode}
+                  onChange={(e) =>
+                    setPoMode(
+                      e.target.value as
+                        | 'Shopping'
+                        | 'Negotiated'
+                        | 'Over the Counter'
                     )
-                      ? dvBankName
-                      : dvBankName
-                        ? 'Other'
-                        : ''
                   }
-                  onChange={(event) => setDvBankName(event.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                >
-                  <option value="">Select a bank</option>
-                  {PHILIPPINE_BANK_OPTIONS.map((bank) => (
-                    <option key={bank} value={bank}>
-                      {bank}
-                    </option>
-                  ))}
-                  <option value="Other">Other / not listed</option>
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                <option value="" disabled hidden>Select procurement method</option>
+                  <option value="Shopping">Shopping</option>
+                  <option value="Negotiated">Negotiated</option>
+                  <option value="Over the Counter">Over the Counter</option>
                 </select>
-                {(dvBankName === 'Other' || (
-                  dvBankName !== '' &&
-                  !PHILIPPINE_BANK_OPTIONS.includes(
-                    dvBankName as (typeof PHILIPPINE_BANK_OPTIONS)[number]
-                  )
-                )) && (
-                  <input
-                    type="text"
-                    value={dvBankName === 'Other' ? '' : dvBankName}
-                    onChange={(event) => setDvBankName(event.target.value)}
-                    placeholder="Enter bank name"
-                    className="mt-2 w-full rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                )}
               </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Bank Branch
-                </label>
-                <input
-                  type="text"
-                  value={dvBankBranch}
-                  onChange={(e) => setDvBankBranch(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter bank branch"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  OR No.
-                </label>
-                <input
-                  type="text"
-                  value={dvOrNo}
-                  onChange={(e) => setDvOrNo(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter official receipt number"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  OR Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={dvOrDate}
-                  onChange={(e) =>
-                    setDvOrDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'certification': {
-        const addSkcRow = () =>
-          setSkcCheckItems((prev) => [
-            ...prev,
-            {
-              id: `skc-${crypto.randomUUID()}`,
-              accountNo: '',
-              checkNo: '',
-              date: '',
-              payee: '',
-              amount: 0,
-              purpose: '',
-            },
-          ]);
-        const updateSkcRow = <K extends keyof SkcCheckItem>(
-          id: string,
-          key: K,
-          val: SkcCheckItem[K]
-        ) =>
-          setSkcCheckItems((prev) =>
-            prev.map((r) => (r.id === id ? { ...r, [key]: val } : r))
-          );
-        const removeSkcRow = (id: string) =>
-          setSkcCheckItems((prev) =>
-            prev.length > 1 ? prev.filter((r) => r.id !== id) : prev
-          );
-
-        return (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <GeneratedNumberField
-                label="SKCC No."
-                value={skcNumber}
-              />
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Date (YYYY-MM-DD)
+                  Place of Delivery
                 </label>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={skcDate}
-                  onChange={(e) =>
-                    setSkcDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Bank Name
-                </label>
-                <input
-                  type="text"
-                  value={skcBankName}
-                  onChange={(e) => setSkcBankName(e.target.value)}
+                  value={poDeliveryPlace}
+                  onChange={(e) => setPoDeliveryPlace(e.target.value)}
                   onFocus={(e) =>
                     openFloatingInput(
                       e.currentTarget,
                       'text',
-                      skcBankName,
-                      (next) => setSkcBankName(next)
+                      poDeliveryPlace,
+                      (next) => setPoDeliveryPlace(next)
                     )
                   }
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter bank name"
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter delivery location"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Bank Address
+                  Date of Delivery
+                </label>
+                <input
+                  type="date"
+                  value={toPostgresDate(poDeliveryDate) || ''}
+                  onChange={(e) => setPoDeliveryDate(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter date, e.g. 2026-12-09"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Delivery Term
                 </label>
                 <input
                   type="text"
-                  value={skcBankAddress}
-                  onChange={(e) => setSkcBankAddress(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter bank address"
+                  value={poDeliveryTerm}
+                  onChange={(e) => setPoDeliveryTerm(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      poDeliveryTerm,
+                      (next) => setPoDeliveryTerm(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter delivery terms"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Payment Term
+                </label>
+                <input
+                  type="text"
+                  value={poPaymentTerm}
+                  onChange={(e) => setPoPaymentTerm(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      poPaymentTerm,
+                      (next) => setPoPaymentTerm(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter payment terms"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Conforme Supplier
+                </label>
+                <input
+                  type="text"
+                  value={poConforme}
+                  onChange={(e) => setPoConforme(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      poConforme,
+                      (next) => setPoConforme(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter the name of the person accepting the order"
                 />
               </div>
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-800">
-                  Issued Checks ({skcCheckItems.length})
+            {renderLineItemInputs(poItems, setPoItems, 'po')}
+          </div>
+        );
+
+      case 'iar':
+        return (
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                P.O. No. (From Saved Purchase Orders)
+              </label>
+              <select
+                value={iarPoNo}
+                onChange={(e) => handleSelectIarPoNumber(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800">
+                <option value="">Select a saved purchase order</option>
+                {availableDbPoNumbers.map((num) => (
+                  <option key={num} value={num}>
+                    {num}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Supplier
+                </label>
+                <input
+                  type="text"
+                  value={iarSupplier}
+                  onChange={(e) => setIarSupplier(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      iarSupplier,
+                      (next) => setIarSupplier(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier name"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Address
+                </label>
+                <input
+                  type="text"
+                  value={iarAddress}
+                  onChange={(e) => setIarAddress(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      iarAddress,
+                      (next) => setIarAddress(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier address"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Invoice No.
+                </label>
+                <input
+                  type="text"
+                  value={iarInvoiceNo}
+                  onChange={(e) => setIarInvoiceNo(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      iarInvoiceNo,
+                      (next) => setIarInvoiceNo(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter invoice number"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Invoice Date
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={iarInvoiceDate}
+                  onChange={(e) =>
+                    setIarInvoiceDate(formatAutoDashDate(e.target.value))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  AIR No.
+                </label>
+                <input
+                  type="text"
+                  value={iarAirNo}
+                  onChange={(e) => setIarAirNo(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      iarAirNo,
+                      (next) => setIarAirNo(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter inspection and acceptance report number"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  AIR Date
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={iarAirDate}
+                  onChange={(e) =>
+                    setIarAirDate(formatAutoDashDate(e.target.value))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Cntrl RIS No.
+                </label>
+                <input
+                  type="text"
+                  value={iarRisNo}
+                  onChange={(e) => setIarRisNo(e.target.value)}
+                  onFocus={(e) =>
+                    openFloatingInput(
+                      e.currentTarget,
+                      'text',
+                      iarRisNo,
+                      (next) => setIarRisNo(next)
+                    )
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter requisition and issue slip number"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  RIS Date
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={iarRisDate}
+                  onChange={(e) =>
+                    setIarRisDate(formatAutoDashDate(e.target.value))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Date Inspected
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={iarDateInspected}
+                  onChange={(e) =>
+                    setIarDateInspected(formatAutoDashDate(e.target.value))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Date Received
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter date, e.g. 2026-12-09"
+                  value={iarDateReceived}
+                  onChange={(e) =>
+                    setIarDateReceived(formatAutoDashDate(e.target.value))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Acceptance Status
+              </label>
+              <select
+                value={iarStatus}
+                onChange={(e) =>
+                  setIarStatus(e.target.value as 'Complete' | 'Partial')
+                }
+                className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                <option value="" disabled hidden>Select inspection and acceptance status</option>
+                <option value="Complete">Complete</option>
+                <option value="Partial">Partial</option>
+              </select>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                <span>Fetched DB PO Items ({iarItems.length})</span>
+                <span className="text-slate-500 font-normal">
+                  Synced with PO #{iarPoNo || '—'}
                 </span>
-                <button
-                  type="button"
-                  onClick={addSkcRow}
-                  className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 transition cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add Row</span>
-                </button>
               </div>
-              <div className="max-h-80 min-w-0 space-y-2 overflow-y-auto">
-                {skcCheckItems.map((row, index) => (
-                  <details
-                    key={row.id}
-                    open={expandedSkcCheckRows.includes(row.id)}
-                    onToggle={(event) => {
-                      const isOpen = event.currentTarget.open;
-                      setExpandedSkcCheckRows((previous) =>
-                        isOpen
-                          ? previous.includes(row.id) ? previous : [...previous, row.id]
-                          : previous.filter((id) => id !== row.id)
-                      );
+              {iarItems.length === 0 ? (
+                <p className="text-[11px] text-slate-500 py-1">
+                  Save a Purchase Order first to load its items here.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 text-[11px]">
+                  {iarItems.map((it, idx) => (
+                    <div
+                      key={it.id}
+                      className="py-1 flex items-center justify-between gap-2 text-slate-700"
+                    >
+                      <span className="truncate">
+                        #{idx + 1} • {it.description || 'Untitled Item'}
+                      </span>
+                      <span className="shrink-0 font-medium">
+                        {it.qty || ''} {it.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+    }
+  };
+
+  const renderPaperSheetContent = () => {
+    switch (activeTab) {
+      case 'pr': {
+        const blankCount = Math.max(0, 3 - prItems.length);
+        return (
+          <div className="w-full max-w-full overflow-hidden text-xs text-slate-950 space-y-4">
+            <h1 className="text-center text-sm font-bold uppercase tracking-wide">
+              PURCHASE REQUEST
+            </h1>
+
+            <div className="grid grid-cols-12 gap-x-3 gap-y-0.5 text-[11px] leading-snug">
+              <div className="col-span-7">
+                Barangay: <strong>Kauswagan</strong>
+              </div>
+              <div className="col-span-5">
+                P.R No.: <strong>{prFormNo}</strong>
+              </div>
+              <div className="col-span-7">
+                City/Municipality: <strong>Cagayan De Oro</strong>
+              </div>
+              <div className="col-span-5">
+                Date:{' '}
+                <strong className="underline">
+                  <InlineEditable
+                    value={prFormDate}
+                    onChange={(v) => {
+                      const formatted = formatAutoDashDate(v);
+                      setPrFormDate(formatted);
+                      syncCurrentPrRecord(prItems, formatted);
                     }}
-                    className="group rounded-lg border border-slate-200 bg-white"
-                  >
-                    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 marker:hidden [&::-webkit-details-marker]:hidden">
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-open:rotate-90" strokeWidth={1.5} />
-                      <span>Check {index + 1}{row.checkNo ? ` · ${row.checkNo}` : ''}{row.payee ? ` · ${row.payee}` : ''}</span>
-                    </summary>
-                    <div className="space-y-2 border-t border-slate-100 p-3">
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <label className="block text-[10px] font-medium text-slate-600">Account No.
-                          <input type="text" aria-label={`Check ${index + 1} account number`} value={row.accountNo} onChange={(e) => updateSkcRow(row.id, 'accountNo', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs" placeholder="Enter account number" />
-                        </label>
-                        <label className="block text-[10px] font-medium text-slate-600">Check No.
-                          <input type="text" aria-label={`Check ${index + 1} check number`} value={row.checkNo} onChange={(e) => updateSkcRow(row.id, 'checkNo', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs" placeholder="Enter check number" />
-                        </label>
-                        <label className="block text-[10px] font-medium text-slate-600">Date
-                          <input type="text" inputMode="numeric" placeholder="Enter date, e.g. 2026-12-09" aria-label={`Check ${index + 1} date`} value={row.date} onChange={(e) => updateSkcRow(row.id, 'date', formatAutoDashDate(e.target.value))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs" />
-                        </label>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <label className="block text-[10px] font-medium text-slate-600">Payee
-                          <input type="text" aria-label={`Check ${index + 1} payee`} value={row.payee} onChange={(e) => updateSkcRow(row.id, 'payee', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs" placeholder="Enter payee name" />
-                        </label>
-                        <label className="block text-[10px] font-medium text-slate-600">Amount
-                          <input type="number" aria-label={`Check ${index + 1} amount`} value={row.amount === 0 ? '' : row.amount} onChange={(e) => updateSkcRow(row.id, 'amount', Number(e.target.value))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-right text-xs" placeholder="0" />
-                        </label>
-                      </div>
-                      <div className="flex items-end gap-2">
-                        <label className="block min-w-0 flex-1 text-[10px] font-medium text-slate-600">Purpose
-                          <input type="text" aria-label={`Check ${index + 1} purpose`} value={row.purpose} onChange={(e) => updateSkcRow(row.id, 'purpose', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-xs" placeholder="Enter check purpose" />
-                        </label>
-                        {skcCheckItems.length > 1 && (
-                          <button type="button" aria-label={`Remove check ${index + 1}`} onClick={() => removeSkcRow(row.id)} className="mb-0.5 rounded p-2 text-rose-500 hover:bg-rose-50 cursor-pointer">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </details>
-                ))}
+                  />
+                </strong>
+              </div>
+              <div className="col-span-7">
+                Province: <strong>Misamis Oriental</strong>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Delivery Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={skcDeliveredDate}
-                  onChange={(e) =>
-                    setSkcDeliveredDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Received By (Bank Rep)
-                </label>
-                <input
-                  type="text"
-                  value={skcReceivedBy}
-                  onChange={(e) => setSkcReceivedBy(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter recipient name"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Received Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={skcReceivedDate}
-                  onChange={(e) =>
-                    setSkcReceivedDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-        );
-      }
+            <div className="pt-1">
+              <h2 className="text-center font-bold uppercase text-xs mb-2">
+                REQUISITION
+              </h2>
+              <div className="border border-black">
+                <table className="w-full table-fixed border-collapse text-[10px]">
+                  <thead>
+                    <tr className="border-b border-black text-center font-bold">
+                      <th className="w-[12%] border-r border-black px-1 py-2">
+                        ITEM/ NUMBER
+                      </th>
+                      <th className="w-[9%] border-r border-black px-1 py-2">
+                        QTY
+                      </th>
+                      <th className="w-[11%] border-r border-black px-1 py-2">
+                        UNIT
+                      </th>
+                      <th className="w-[31%] border-r border-black px-1 py-2">
+                        ITEM DESCRIPTION
+                      </th>
+                      <th className="w-[18%] border-r border-black px-1 py-2">
+                        ESTIMATED UNIT COST
+                      </th>
+                      <th className="w-[19%] px-1 py-2">ESTIMATED AMOUNT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {prItems.map((row) => {
+                      const amount = row.qty * row.unitCost;
+                      return (
+                        <tr key={row.id} className="border-b border-black">
+                          <td className="border-r border-black px-1 py-2.5 text-center">
+                            <InlineEditable
+                              value={row.itemNo}
+                              onChange={(v) => {
+                                const next = prItems.map((item) =>
+                                  item.id === row.id ? { ...item, itemNo: v } : item
+                                );
+                                setPrItems(next);
+                                syncCurrentPrRecord(next);
+                              }}
+                            />
+                          </td>
+                          <td className="border-r border-black px-1 py-2.5 text-center">
+                            <InlineEditable
+                              value={row.qty ? String(row.qty) : ''}
+                              onChange={(v) => {
+                                const next = prItems.map((item) =>
+                                  item.id === row.id
+                                    ? { ...item, qty: Number(v) || 0 }
+                                    : item
+                                );
+                                setPrItems(next);
+                                syncCurrentPrRecord(next);
+                              }}
+                            />
+                          </td>
+                          <td className="border-r border-black px-1 py-2.5 text-center">
+                            <InlineEditable
+                              value={row.unit ?? ''}
+                              onChange={(v) => {
+                                const next = prItems.map((item) =>
+                                  item.id === row.id ? { ...item, unit: v } : item
+                                );
+                                setPrItems(next);
+                                syncCurrentPrRecord(next);
+                              }}
+                            />
+                          </td>
+                          <td className="border-r border-black px-1 py-2.5 break-words">
+                            <InlineEditable
+                              value={row.description}
+                              onChange={(v) => {
+                                const next = prItems.map((item) =>
+                                  item.id === row.id
+                                    ? { ...item, description: v }
+                                    : item
+                                );
+                                setPrItems(next);
+                                syncCurrentPrRecord(next);
+                              }}
+                            />
+                          </td>
+                          <td className="border-r border-black px-1 py-2.5 text-right">
+                            <InlineEditable
+                              value={Number(row.unitCost) > 0 ? formatNumber(Number(row.unitCost)) : ''}
+                              onChange={(v) => {
+                                const next = prItems.map((item) =>
+                                  item.id === row.id
+                                    ? {
+                                        ...item,
+                                        unitCost: Number(v.replace(/,/g, '')) || 0,
+                                      }
+                                    : item
+                                );
+                                setPrItems(next);
+                                syncCurrentPrRecord(next);
+                              }}
+                            />
+                          </td>
+                          <td className="px-1 py-2.5 text-right">
+                            {amount ? formatNumber(amount) : ''}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {Array.from({ length: blankCount }).map((_, idx) => (
+                      <tr key={`pr-blank-${idx}`} className="border-b border-black">
+                        {Array.from({ length: 6 }).map((__, cell) => (
+                          <td
+                            key={cell}
+                            className={`${cell < 5 ? 'border-r border-black' : ''} py-3.5`}
+                          >
+                            &nbsp;
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
 
-      case 'liquidation': {
-        const accountableChoices =
-          lrAccountableOfficial &&
-          !ACCOUNTABLE_OFFICIAL_OPTIONS.includes(lrAccountableOfficial)
-            ? [lrAccountableOfficial, ...ACCOUNTABLE_OFFICIAL_OPTIONS]
-            : ACCOUNTABLE_OFFICIAL_OPTIONS;
-
-        return (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <GeneratedNumberField
-                label="LR No."
-                value={lrNumber}
-              />
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Date (YYYY-MM-DD)
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={lrDate}
-                  onChange={(e) =>
-                    setLrDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                />
-              </div>
-            </div>
-
-            {renderParticularsTable(lrItems, setLrItems, 'lr')}
-
-            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Cash Advance DV No.
-                </label>
-                <input
-                  type="text"
-                  value={lrCashAdvanceDvNo}
-                  onChange={(e) => setLrCashAdvanceDvNo(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter cash advance voucher number"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Cash Advance DV Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={lrCashAdvanceDvDate}
-                  onChange={(e) =>
-                    setLrCashAdvanceDvDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Cash Advance Amount
-                </label>
-                <input
-                  type="number"
-                  value={lrCashAdvanceAmount === 0 ? '' : lrCashAdvanceAmount}
-                  onChange={(e) =>
-                    setLrCashAdvanceAmount(Number(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-right text-xs" placeholder="0"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Refund O.R. No.
-                </label>
-                <input
-                  type="text"
-                  value={lrRefundOrNo}
-                  onChange={(e) => setLrRefundOrNo(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Enter refund official receipt number"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Refund O.R. Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={lrRefundOrDate}
-                  onChange={(e) =>
-                    setLrRefundOrDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Amount Refunded
-                </label>
-                <input
-                  type="number"
-                  value={lrRefundAmount === 0 ? '' : lrRefundAmount}
-                  onChange={(e) => setLrRefundAmount(Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-right text-xs" placeholder="0"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Accountable SK Official
-                </label>
-                <select
-                  value={lrAccountableOfficial}
-                  onChange={(e) => setLrAccountableOfficial(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800">
-                <option value="" disabled hidden>Select accountable official</option>
-                  {accountableChoices.map((official) => (
-                    <option key={official} value={official}>
-                      {official}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Accountable Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={lrAccountableDate}
-                  onChange={(e) =>
-                    setLrAccountableDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Chairperson Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={lrChairpersonDate}
-                  onChange={(e) =>
-                    setLrChairpersonDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Treasurer Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={lrTreasurerDate}
-                  onChange={(e) =>
-                    setLrTreasurerDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-        );
-      }
-
-      case 'rer':
-        return (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <GeneratedNumberField
-                label="RER No."
-                value={rerNumber}
-              />
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Date (YYYY-MM-DD)
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={rerDate}
-                  onChange={(e) =>
-                    setRerDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Payee / Claimant
-                </label>
-                <input
-                  type="text"
-                  value={rerPayeeName}
-                  onChange={(e) => setRerPayeeName(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter claimant name"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Designation
-                </label>
-                <input
-                  type="text"
-                  value={rerOfficialDesignation}
-                  onChange={(e) => setRerOfficialDesignation(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter claimant's position or designation"
-                />
-              </div>
-            </div>
-
-            {renderParticularsTable(
-              rerItems,
-              setRerItems,
-              'rer',
-              'Nature of Expense & Amount'
-            )}
-
-            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Certified Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={rerCertifiedDate}
-                  onChange={(e) =>
-                    setRerCertifiedDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-700">
-                  Approved Date
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter date, e.g. 2026-12-09"
-                  value={rerApprovedDate}
-                  onChange={(e) =>
-                    setRerApprovedDate(formatAutoDashDate(e.target.value))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-        );
-    }
-  };
-
-  const renderPaperSheetFromData = (data: {
-    activeTab: DisbursementTabKey;
-    dvNumber: string;
-    dvDate: string;
-    dvPayeeName: string;
-    dvPayeeAddress: string;
-    dvPayeeTin: string;
-    dvItems: ParticularLineItem[];
-    dvReceivedBy: string;
-    dvReceivedDate: string;
-    dvCheckNo: string;
-    dvCheckDate: string;
-    dvBankName: string;
-    dvBankBranch: string;
-    dvOrNo: string;
-    dvOrDate: string;
-    skcNumber: string;
-    skcDate: string;
-    skcBankTitle: string;
-    skcBankName: string;
-    skcBankAddress: string;
-    skcCheckItems: SkcCheckItem[];
-    skcDeliveredDate: string;
-    skcReceivedBy: string;
-    skcReceivedDate: string;
-    lrNumber: string;
-    lrDate: string;
-    lrItems: ParticularLineItem[];
-    lrCashAdvanceDvNo: string;
-    lrCashAdvanceDvDate: string;
-    lrCashAdvanceAmount: number;
-    lrRefundOrNo: string;
-    lrRefundOrDate: string;
-    lrRefundAmount: number;
-    lrAccountableOfficial: string;
-    lrAccountableDate: string;
-    lrChairpersonDate: string;
-    lrTreasurerDate: string;
-    rerNumber: string;
-    rerDate: string;
-    rerPayeeName: string;
-    rerOfficialDesignation: string;
-    rerItems: ParticularLineItem[];
-    rerCertifiedDate: string;
-    rerApprovedDate: string;
-  }) => {
-    const tabTotalSpent = data.lrItems.reduce((sum, r) => sum + r.amount, 0);
-    const tabReimbursed = Math.max(
-      0,
-      tabTotalSpent - data.lrCashAdvanceAmount - data.lrRefundAmount
-    );
-    const tabRerTotal = data.rerItems.reduce((sum, r) => sum + r.amount, 0);
-
-    switch (data.activeTab) {
-      case 'dv':
-        return (
-          <div className="text-xs text-slate-900">
-            <div className="border border-black">
-              <div className="border-b border-black py-2.5 text-center">
-                <p className="text-sm font-bold uppercase tracking-wide">
-                  DISBURSEMENT VOUCHER
-                </p>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px]">
-                <div className="col-span-8 border-r border-black divide-y divide-black">
-                  <div className="px-2 py-1">
-                    SK of Barangay: <strong>Kauswagan</strong>
+                <div className="grid grid-cols-12 border-b border-black text-[11px]">
+                  <div className="col-span-9 border-r border-black px-2 py-1.5 font-bold">
+                    Amount in Words:{' '}
+                    <span className="uppercase">
+                      {prTotal ? amountToPesoWords(prTotal) : ''}
+                    </span>
                   </div>
-                  <div className="px-2 py-1">
-                    City/Municipality: <strong>Cagayan de Oro City</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Province: <strong>Misamis Oriental</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Payee: <strong>{data.dvPayeeName}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Address: <strong>{data.dvPayeeAddress}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    TIN: <strong>{data.dvPayeeTin}</strong>
-                  </div>
-                </div>
-                <div className="col-span-4 divide-y divide-black">
-                  <div className="px-2 py-1">
-                    DV No.: <strong>{data.dvNumber}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Date : <strong>{data.dvDate}</strong>
-                  </div>
-                  <div className="px-2 py-1">&nbsp;</div>
-                  <div className="px-2 py-1">&nbsp;</div>
-                  <div className="px-2 py-1">&nbsp;</div>
-                  <div className="px-2 py-1">&nbsp;</div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px] font-bold text-center">
-                <div className="col-span-9 border-r border-black py-1">
-                  Particulars
-                </div>
-                <div className="col-span-3 py-1">Amount</div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black min-h-56 text-[11px]">
-                <div className="col-span-9 border-r border-black p-2 space-y-1">
-                  {data.dvItems.map((it) => (
-                    <p key={it.id}>{it.particulars}</p>
-                  ))}
-                </div>
-                <div className="col-span-3 p-2 space-y-1 text-right">
-                  {data.dvItems.map((it) => (
-                    <p key={it.id}>
-                      {it.amount ? formatNumber(it.amount) : ''}
-                    </p>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 border-b border-black text-[11px]">
-                <div className="border-r border-black p-2 flex flex-col justify-between min-h-36">
-                  <p>
-                    <strong>A. Certified</strong> as to availability of the
-                    budget or funds received for specific purpose
-                  </p>
-                  <div className="text-center pt-6">
-                    <p className="font-bold underline uppercase">
-                      {FIXED_BUDGET_OFFICER}
-                    </p>
-                    <p className="text-[10px]">
-                      (Signature Over Printed Name)
-                    </p>
-                    <p className="text-[10px]">Budget Monitoring Officer</p>
-                  </div>
+                  <div className="col-span-3 px-2 py-1.5 font-bold">Php</div>
                 </div>
 
-                <div className="border-r border-black p-2 flex flex-col justify-between min-h-36">
-                  <p>
-                    <strong>B. Certified</strong> as to availability of cash,
-                    and completeness and propriety of supporting documents
-                  </p>
-                  <div className="text-center pt-6">
-                    <p className="font-bold underline uppercase">
-                      {FIXED_SK_TREASURER}
-                    </p>
-                    <p className="text-[10px]">
-                      (Signature Over Printed Name)
-                    </p>
-                    <p className="text-[10px]">SK Treasurer</p>
-                  </div>
-                </div>
-
-                <div className="p-2 flex flex-col justify-between min-h-36">
-                  <p>
-                    <strong>C. Certified</strong> as to necessity, validity,
-                    propriety, and legality of claim; and <strong>Approved</strong>{' '}
-                    for payment:
-                  </p>
-                  <div className="text-center pt-6">
-                    <p className="font-bold underline uppercase">
-                      {FIXED_SK_CHAIRPERSON}
-                    </p>
-                    <p className="text-[10px]">
-                      (Signature Over Printed Name)
-                    </p>
-                    <p className="text-[10px]">SK Chairperson</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 border-b border-black text-[11px] py-1">
-                <div className="px-2">
-                  Date : <span>{data.dvDate}</span>
-                </div>
-                <div className="px-2">
-                  Date : <span>{data.dvDate}</span>
-                </div>
-                <div className="px-2">
-                  Date : <span>{data.dvDate}</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 text-[11px]">
-                <div className="col-span-7 border-r border-black p-2 flex flex-col justify-between">
-                  <p className="font-bold">D. Received Payment:</p>
-                  <div className="text-center pt-6 space-y-1">
-                    <p className="font-bold underline uppercase">
-                      {data.dvReceivedBy}
-                    </p>
-                    <p className="text-[10px]">
-                      Signature Over Printed Name of Payee/ Authorized
-                      Representative
-                    </p>
-                    <p className="text-[10px] pt-2">
-                      Date: <span>{data.dvReceivedDate}</span>
-                    </p>
-                  </div>
-                </div>
-                <div className="col-span-5 divide-y divide-black">
-                  <div className="px-2 py-1">
-                    Check No.: <strong>{data.dvCheckNo}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Date: <strong>{data.dvCheckDate}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Bank Name: <strong>{data.dvBankName}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Bank Branch: <strong>{data.dvBankBranch}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    OR No.: <strong>{data.dvOrNo}</strong>
-                  </div>
-                  <div className="px-2 py-1">
-                    Date: <strong>{data.dvOrDate}</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'certification':
-        return (
-          <div className="text-xs text-slate-900 space-y-3 leading-relaxed">
-            <div className="text-center leading-snug space-y-0.5">
-              <p>
-                SK of Barangay <strong>Kauswagan</strong>
-              </p>
-              <p>
-                City/Municipality <strong>Cagayan de Oro City</strong>
-              </p>
-              <p>
-                Province <strong>Misamis Oriental</strong>
-              </p>
-              <p className="pt-2 text-sm font-bold uppercase">
-                SK CHAIRPERSON&apos;S CERTIFICATION
-              </p>
-            </div>
-
-            <div className="flex justify-end text-[11px]">
-              <div className="space-y-0.5">
-                <p>
-                  SKCC No.: <strong>{data.skcNumber}</strong>
-                </p>
-                <p>
-                  Date: <strong>{data.skcDate}</strong>
-                </p>
-              </div>
-            </div>
-
-            <div className="text-[11px] space-y-0.5">
-              <p className="font-bold">
-                To: {data.skcBankTitle || 'The Bank Manager'}
-              </p>
-              <p className="pl-6">
-                {data.skcBankName || '(Name of Bank)'}
-              </p>
-              <p className="pl-6">
-                {data.skcBankAddress || '(Address)'}
-              </p>
-            </div>
-
-            <p className="font-bold italic text-[11px]">Sir/Madam:</p>
-
-            <p className="text-[11px] indent-8">
-              This is to certify that the following checks were duly issued by SK
-              of Barangay <strong>Kauswagan</strong>,
-              <br />
-              <span className="italic text-[10px]">
-                (Ito ay pagpapatunay na ang mga tseke na nakalista sa ibaba ay
-                na-isyu ng SK ng Barangay Kauswagan,
-              </span>
-            </p>
-
-            <p className="text-[11px]">
-              complete with respective Disbursement Vouchers and supporting
-              documents.
-              <br />
-              <span className="italic text-[10px]">
-                na kompleto ng kani-kanilang Disbursement Vouchers at kalakip na
-                mga dokumento.)
-              </span>
-            </p>
-
-            <table className="w-full border-collapse border border-black text-[11px]">
-              <thead>
-                <tr className="font-bold text-center">
-                  <th className="border border-black px-1.5 py-1">
-                    Account No.
-                  </th>
-                  <th className="border border-black px-1.5 py-1">Check No.</th>
-                  <th className="border border-black px-1.5 py-1">Date</th>
-                  <th className="border border-black px-1.5 py-1">Payee</th>
-                  <th className="border border-black px-1.5 py-1">Amount</th>
-                  <th className="border border-black px-1.5 py-1">Purpose</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.skcCheckItems.map((row) => (
-                  <tr key={row.id} className="h-[9mm]">
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {row.accountNo}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {row.checkNo}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-center">
-                      {row.date}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5">
-                      {row.payee}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5 text-right">
-                      {row.amount ? formatNumber(row.amount) : ''}
-                    </td>
-                    <td className="border border-black px-1.5 py-1.5">
-                      {row.purpose}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <p className="text-[11px] indent-8">
-              The undersigned attests to the truthfulness of the foregoing facts,
-              under pain of
-              <br />
-              <span className="italic text-[10px]">
-                (Pinapatotohanan ng may lagda ang mga nakasaad sa itaas batid
-                ang
-              </span>
-            </p>
-
-            <p className="text-[11px]">
-              liability for falsification, pursuant to Article 171(4) of the
-              Revised Penal Code of the Philippines.
-              <br />
-              <span className="italic text-[10px]">
-                pananagutan sa kasong &ldquo;Falsification&rdquo;, sang-ayon sa
-                Artikulo 171(4) ng Revised Penal Code ng Pilipinas.)
-              </span>
-            </p>
-
-            <div className="flex justify-end pt-4 pr-6 text-[11px]">
-              <div className="text-center space-y-5">
-                <p>Very truly yours,</p>
-                <div>
-                  <p className="font-bold underline uppercase">
-                    {FIXED_SK_CHAIRPERSON}
-                  </p>
-                  <p className="font-bold">SK Chairperson</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-8 pt-4 text-[11px]">
-              <div className="space-y-4">
-                <p>Delivered by:</p>
-                <div className="text-center">
-                  <p className="font-bold underline uppercase">
-                    {FIXED_SK_TREASURER}
-                  </p>
-                  <p className="font-bold">SK Treasurer</p>
-                  <p className="text-left pt-1">
-                    Date: <span>{data.skcDeliveredDate}</span>
-                  </p>
-                </div>
-              </div>
-              <div className="space-y-4">
-                <p>Received by:</p>
-                <div className="text-center">
-                  <p className="font-bold underline uppercase">
-                    {data.skcReceivedBy}
-                  </p>
-                  <p className="font-bold">Bank Representative</p>
-                  <p className="text-left pt-1">
-                    Date: <span>{data.skcReceivedDate}</span>
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'liquidation':
-        return (
-          <div className="text-xs text-slate-900">
-            <div className="border border-black">
-              <div className="grid grid-cols-12 border-b border-black text-[11px]">
-                <div className="col-span-8 border-r border-black py-2 px-3 text-center">
-                  <p className="text-sm font-bold uppercase tracking-wide">
-                    LIQUIDATION REPORT
-                  </p>
-                  <p className="mt-1 font-medium">
-                    Kauswagan, Cagayan de Oro City, Misamis Oriental
-                  </p>
-                  <p className="italic text-[10px]">
-                    SK of Barangay, City/Municipality, Province
-                  </p>
-                </div>
-                <div className="col-span-4 divide-y divide-black">
-                  <div className="px-2 py-2.5">
-                    LR No.: <strong>{data.lrNumber}</strong>
-                  </div>
-                  <div className="px-2 py-2.5">
-                    Date: <strong>{data.lrDate}</strong>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px] font-bold uppercase text-center">
-                <div className="col-span-9 border-r border-black py-1">
-                  PARTICULARS
-                </div>
-                <div className="col-span-3 py-1">AMOUNT</div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black min-h-60 text-[11px]">
-                <div className="col-span-9 border-r border-black p-2 space-y-1">
-                  {data.lrItems.map((it) => (
-                    <p key={it.id}>{it.particulars}</p>
-                  ))}
-                </div>
-                <div className="col-span-3 p-2 space-y-1 text-right">
-                  {data.lrItems.map((it) => (
-                    <p key={it.id}>
-                      {it.amount ? formatNumber(it.amount) : ''}
-                    </p>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px] font-medium">
-                <div className="col-span-9 border-r border-black px-2 py-1 flex items-center justify-between">
-                  <span>TOTAL AMOUNT SPENT</span>
-                  <span>➔</span>
-                </div>
-                <div className="col-span-3 px-2 py-1 text-right font-bold">
-                  {tabTotalSpent ? formatNumber(tabTotalSpent) : ''}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px] font-medium">
-                <div className="col-span-9 border-r border-black px-2 py-1 flex items-center justify-between">
-                  <span>
-                    AMOUNT OF CASH ADVANCE PER DV NO.{' '}
-                    <span>{data.lrCashAdvanceDvNo || '______'}</span> DTD.{' '}
-                    <span>{data.lrCashAdvanceDvDate || '______'}</span>
+                <div className="px-2 py-1.5 text-[11px] font-bold">
+                  Purpose:{' '}
+                  <span className="font-normal">
+                    <InlineEditable
+                      value={prPurpose}
+                      onChange={(v) => {
+                        setPrPurpose(v);
+                        syncCurrentPrRecord(prItems, prFormDate, v);
+                      }}
+                    />
                   </span>
-                  <span>➔</span>
-                </div>
-                <div className="col-span-3 px-2 py-1 text-right">
-                  {data.lrCashAdvanceAmount
-                    ? formatNumber(data.lrCashAdvanceAmount)
-                    : ''}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px] font-medium">
-                <div className="col-span-9 border-r border-black px-2 py-1 flex items-center justify-between">
-                  <span>
-                    AMOUNT REFUNDED PER O.R. NO.{' '}
-                    <span>{data.lrRefundOrNo || '______'}</span> DTD.{' '}
-                    <span>{data.lrRefundOrDate || '______'}</span>
-                  </span>
-                  <span>➔</span>
-                </div>
-                <div className="col-span-3 px-2 py-1 text-right">
-                  {data.lrRefundAmount
-                    ? formatNumber(data.lrRefundAmount)
-                    : ''}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 border-b border-black text-[11px] font-medium">
-                <div className="col-span-9 border-r border-black px-2 py-1 flex items-center justify-between">
-                  <span>AMOUNT TO BE REIMBURSED</span>
-                  <span>➔</span>
-                </div>
-                <div className="col-span-3 px-2 py-1 text-right font-bold">
-                  {tabReimbursed ? formatNumber(tabReimbursed) : ''}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 text-[11px]">
-                <div className="border-r border-black p-2 flex flex-col justify-between min-h-40">
-                  <p>
-                    <strong>A. Certified</strong>: Correctness of the above
-                    data
-                  </p>
-                  <div className="text-center space-y-2 pt-6">
-                    <div>
-                      <p className="font-bold underline uppercase">
-                        {data.lrAccountableOfficial}
-                      </p>
-                      <p className="text-[10px]">
-                        Signature over Printed Name
-                      </p>
-                      <p className="text-[10px]">Accountable SK Official</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px]">
-                        {data.lrAccountableDate || '____________'}
-                      </p>
-                      <p className="text-[10px]">Date</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-r border-black p-2 flex flex-col justify-between min-h-40">
-                  <p>
-                    <strong>B. Certified</strong>: Purpose of cash advance duly
-                    accomplished
-                  </p>
-                  <div className="text-center space-y-2 pt-6">
-                    <div>
-                      <p className="font-bold underline uppercase">
-                        {FIXED_SK_CHAIRPERSON}
-                      </p>
-                      <p className="text-[10px]">
-                        Signature over Printed Name
-                      </p>
-                      <p className="text-[10px]">SK Chairperson</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px]">
-                        {data.lrChairpersonDate || '____________'}
-                      </p>
-                      <p className="text-[10px]">Date</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-2 flex flex-col justify-between min-h-40">
-                  <p>
-                    <strong>C. Certified</strong>: Supporting documents are
-                    complete and proper
-                  </p>
-                  <div className="text-center space-y-2 pt-6">
-                    <div>
-                      <p className="font-bold underline uppercase">
-                        {FIXED_SK_TREASURER}
-                      </p>
-                      <p className="text-[10px]">
-                        Signature over Printed Name
-                      </p>
-                      <p className="text-[10px]">SK Treasurer</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px]">
-                        {data.lrTreasurerDate || '____________'}
-                      </p>
-                      <p className="text-[10px]">Date</p>
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        );
 
-      case 'rer':
-        return (
-          <div className="text-xs text-slate-900 space-y-4">
-            <div className="text-center leading-snug space-y-0.5">
-              <p className="text-xs">Republic of the Philippines</p>
-              <p className="text-xs">City of Cagayan de Oro</p>
-              <p className="text-xs font-bold uppercase">
-                SK BARANGAY KAUSWAGAN
-              </p>
-              <p className="pt-1 text-sm font-bold uppercase">
-                REIMBURSEMENT EXPENSE RECEIPT (RER)
-              </p>
-            </div>
-
-            <div className="flex justify-between text-[11px]">
-              <div className="space-y-0.5">
-                <p>
-                  Payee:{' '}
-                  <strong>{data.rerPayeeName || '________________'}</strong>
-                </p>
-                <p>
-                  Designation:{' '}
-                  <strong>
-                    {data.rerOfficialDesignation || 'SK Official'}
-                  </strong>
-                </p>
-              </div>
-              <div className="space-y-0.5">
-                <p>
-                  RER No.: <strong>{data.rerNumber}</strong>
-                </p>
-                <p>
-                  Date: <strong>{data.rerDate}</strong>
-                </p>
-              </div>
-            </div>
-
-            <table className="w-full border-collapse border border-black text-[11px]">
-              <thead>
-                <tr className="font-bold uppercase text-center">
-                  <th className="border border-black px-2 py-1.5 text-left">
-                    Nature of Expense
-                  </th>
-                  <th className="border border-black px-2 py-1.5 text-right w-32">
-                    Amount
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.rerItems.map((it) => (
-                  <tr key={it.id} className="h-[10mm]">
-                    <td className="border border-black px-2 py-2">
-                      {it.particulars}
-                    </td>
-                    <td className="border border-black px-2 py-2 text-right">
-                      {it.amount ? formatNumber(it.amount) : ''}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="font-bold">
-                  <td className="border border-black px-2 py-1.5 text-right">
-                    TOTAL
-                  </td>
-                  <td className="border border-black px-2 py-1.5 text-right">
-                    Php {tabRerTotal ? formatNumber(tabRerTotal) : '0.00'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-
-            <p className="text-[11px] leading-relaxed">
-              I hereby certify that the expenses listed above were incurred by me
-              in the performance of official SK duties and that receipts could
-              not be obtained under the circumstances.
-            </p>
-
-            <div className="grid grid-cols-2 gap-8 pt-6 text-center text-[11px]">
-              <div className="space-y-5">
-                <p className="text-left font-medium">Certified Correct:</p>
-                <div>
-                  <p className="font-bold underline uppercase">
-                    {FIXED_SK_TREASURER}
-                  </p>
-                  <p>SK Treasurer</p>
-                  <p className="text-[10px] pt-1">
-                    Date: <span>{data.rerCertifiedDate}</span>
-                  </p>
+            <div className="grid grid-cols-2 gap-10 pt-10 text-[11px]">
+              <div>
+                <p>Requested by:</p>
+                <div className="mt-10 text-center">
+                  <p className="font-bold uppercase">{prRequestedBy}</p>
+                  <p>{prRequestedRole}</p>
+                  <p className="pt-2 underline">{prFormDate}</p>
+                  <p>Date</p>
                 </div>
               </div>
-              <div className="space-y-5">
-                <p className="text-left font-medium">Approved for Payment:</p>
-                <div>
-                  <p className="font-bold underline uppercase">
-                    {FIXED_SK_CHAIRPERSON}
-                  </p>
+              <div>
+                <p>Approved by:</p>
+                <div className="mt-10 text-center">
+                  <p className="font-bold uppercase">{prApprovedBy}</p>
                   <p>SK Chairperson</p>
-                  <p className="text-[10px] pt-1">
-                    Date: <span>{data.rerApprovedDate}</span>
-                  </p>
+                  <p className="pt-2 underline">{prFormDate}</p>
+                  <p>Date</p>
                 </div>
               </div>
             </div>
           </div>
         );
+      }
+
+      case 'rfq': {
+        const blankCount = Math.max(0, 1 - rfqItems.length);
+        return (
+          <div className="w-full max-w-full overflow-visible text-xs text-slate-950 space-y-3">
+            {renderBarangayHeader('REQUEST FOR QUOTATION')}
+
+            <div className="flex justify-between gap-4 text-[11px]">
+              <p>
+                Purchase Request Number:{' '}
+                <strong className="underline">{rfqPrNo}</strong>
+              </p>
+              <p>
+                Date:{' '}
+                <span className="inline-block min-w-28 border-b border-black">
+                  <InlineEditable
+                    value={rfqDate}
+                    onChange={(v) => setRfqDate(formatAutoDashDate(v))}
+                  />
+                </span>
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-1 text-[11px]">
+              <div>
+                <span className="inline-block w-72 border-b border-black">
+                  <InlineEditable
+                    value={rfqDealer}
+                    onChange={setRfqDealer}
+                    placeholder=" "
+                  />
+                </span>
+                <p className="w-72 text-center">(Dealer)</p>
+              </div>
+              <div>
+                <span className="inline-block w-72 border-b border-black">
+                  <InlineEditable
+                    value={rfqAddress}
+                    onChange={setRfqAddress}
+                    placeholder=" "
+                  />
+                </span>
+                <p className="w-72 text-center">(Address)</p>
+              </div>
+            </div>
+
+            <div className="text-[11px] leading-snug pt-1">
+              <p className="uppercase">SIR/MA’AM:</p>
+              <p className="mt-1 pl-6 text-left">
+                Please quote the article issued listed hereunder with its
+                corresponding specification FOD{' '}
+                <span className="inline-block min-w-24 border-b border-black">
+                  <InlineEditable
+                    value={rfqFod}
+                    onChange={setRfqFod}
+                    placeholder=" "
+                  />
+                </span>{' '}
+                stated in your Quotation the shortest time of delivery from the
+                receipts of Purchase Order. If available, please furnish
+                catalogues, description brochures or other literature about the
+                articles. In case you do not have items specified as called for,
+                feel free to offer such a product which you are now having in
+                stock, provided that the same is the equivalent of what is
+                desired. If you are the manufacturer or exclusive distributor of
+                these articles in this City, please indicate in your quotation.
+                State also how long your quotation will remain effective. Deposit
+                your quotations in an envelope and seal it securely as send it to
+                Barangay Kauswagan. Mark the said envelope.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-12 items-end gap-2 pt-2 text-[11px]">
+              <div className="col-span-6">
+                PROPOSAL/ QUOTATION:{' '}
+                <strong className="underline">
+                  <InlineEditable value={rfqProposal} onChange={setRfqProposal} />
+                </strong>
+              </div>
+              <div className="col-span-6 text-center">
+                <p className="font-bold uppercase">{rfqBacChair}</p>
+                <p className="font-bold uppercase">SK BAC CHAIRMAN</p>
+              </div>
+            </div>
+
+            <table className="w-full table-fixed border-collapse border border-black text-[10px]">
+              <thead>
+                <tr className="border-b border-black text-center font-bold">
+                  <th className="w-[12%] border-r border-black px-1 py-1.5">
+                    ITEM/ NUMBER
+                  </th>
+                  <th className="w-[9%] border-r border-black px-1 py-1.5">
+                    QTY
+                  </th>
+                  <th className="w-[10%] border-r border-black px-1 py-1.5">
+                    UNIT
+                  </th>
+                  <th className="w-[35%] border-r border-black px-1 py-1.5">
+                    ITEM DESCRIPTION
+                  </th>
+                  <th className="w-[17%] border-r border-black px-1 py-1.5">
+                    ESTIMATED UNIT COST
+                  </th>
+                  <th className="w-[17%] px-1 py-1.5">ESTIMATED AMOUNT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rfqItems.map((row) => (
+                  <tr key={row.id} className="border-b border-black">
+                    <td className="border-r border-black px-1 py-2.5 text-center">
+                      {row.itemNo}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 text-center">
+                      {row.qty || ''}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 text-center">
+                      {row.unit}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 break-words">
+                      {row.description}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5">&nbsp;</td>
+                    <td className="px-1 py-2.5">&nbsp;</td>
+                  </tr>
+                ))}
+                {Array.from({ length: blankCount }).map((_, idx) => (
+                  <tr key={`rfq-blank-${idx}`} className="border-b border-black">
+                    {Array.from({ length: 6 }).map((__, cell) => (
+                      <td
+                        key={cell}
+                        className={`${cell < 5 ? 'border-r border-black' : ''} py-3`}
+                      >
+                        &nbsp;
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                <tr>
+                  <td
+                    colSpan={4}
+                    className="border-r border-black px-2 py-1.5"
+                  >
+                    &nbsp;
+                  </td>
+                  <td className="border-r border-black px-2 py-1.5 text-right font-bold">
+                    Total:
+                  </td>
+                  <td className="px-1 py-1.5">&nbsp;</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="pt-2 text-[11px] leading-relaxed">
+              <p>
+                Delivery will be{' '}
+                <span className="inline-block min-w-28 border-b border-black">
+                  <InlineEditable
+                    value={rfqDeliveryWillBe}
+                    onChange={setRfqDeliveryWillBe}
+                    placeholder=" "
+                  />
+                </span>{' '}
+                FOB{' '}
+                <span className="inline-block min-w-28 border-b border-black">
+                  <InlineEditable
+                    value={rfqFob}
+                    onChange={setRfqFob}
+                    placeholder=" "
+                  />
+                </span>{' '}
+                is not the exclusive dealer or manufacturer of the article
+                specified above, in the City of Cagayan de Oro, the above prices
+                quoted are good items/unit{' '}
+                <span className="inline-block min-w-24 border-b border-black">
+                  <InlineEditable
+                    value={rfqGoodItemsUnitYear}
+                    onChange={setRfqGoodItemsUnitYear}
+                    placeholder=" "
+                  />
+                </span>{' '}
+                2024.
+              </p>
+
+              <div className="pt-10 flex justify-end">
+                <div className="w-60 text-center">
+                  <p className="text-left font-bold">Very truly yours,</p>
+                  <p className="mt-10 border-b border-black">&nbsp;</p>
+                  <p className="pt-0.5">Printed Name &amp; Signature</p>
+                  <p className="mt-2 text-left">Date:</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      case 'abstract': {
+        const blankCount = Math.max(0, 3 - absRows.length);
+        const topCommitteeRow = [
+          [absBacChair, 'SK BAC CHAIRPERSON'],
+          [absBacViceChair, 'SK BAC VICE-CHAIRPERSON'],
+          [absBacSec, 'BAC SECRETARIAT'],
+          [absMem1, 'BAC MEMBER'],
+        ];
+        const bottomCommitteeRow = [
+          [absMem2, 'BAC MEMBER'],
+          [absMem3, 'BAC MEMBER'],
+          [absMem4, 'BAC MEMBER'],
+          [absMem5, 'BAC MEMBER'],
+        ];
+
+        return (
+          <div className="w-full max-w-full overflow-hidden text-xs text-slate-950 space-y-2.5">
+            {renderBarangayHeader('ABSTRACT OF QUOTATION')}
+
+            <div className="grid grid-cols-12 gap-2 text-[10px] font-bold">
+              <div className="col-span-7 space-y-0.5">
+                <p>
+                  ABSTRACT OF PROPOSAL:{' '}
+                  <span className="underline">
+                    <InlineEditable
+                      value={absProposal}
+                      onChange={setAbsProposal}
+                    />
+                  </span>
+                </p>
+                <p>
+                  PER P.R NO:{' '}
+                  <span className="underline">
+                    <InlineEditable value={absPrNo} onChange={setAbsPrNo} />
+                  </span>
+                </p>
+              </div>
+              <div className="col-span-5 space-y-0.5">
+                <p>
+                  DATED:{' '}
+                  <span className="underline">
+                    <InlineEditable
+                      value={absDated}
+                      onChange={(v) => setAbsDated(formatAutoDashDate(v))}
+                    />
+                  </span>
+                </p>
+                <p>
+                  DATE/TIME OPENED:{' '}
+                  <InlineEditable
+                    value={absOpened}
+                    onChange={setAbsOpened}
+                    placeholder=" "
+                  />
+                </p>
+              </div>
+            </div>
+
+            <table className="w-full table-fixed border-collapse border border-black text-[9px]">
+              <thead>
+                <tr className="border-b border-black text-center font-bold">
+                  <th
+                    colSpan={4}
+                    className="border-r border-black px-1 py-1.5"
+                  >
+                    &nbsp;
+                  </th>
+                  <th colSpan={3} className="px-1 py-1.5">
+                    PROPOSAL AND/OR PRICE QUOTATION OF BIDDERS
+                  </th>
+                </tr>
+                <tr className="border-b border-black text-center font-bold">
+                  <th className="w-[9%] border-r border-black px-1 py-1.5">
+                    ITEM NO.
+                  </th>
+                  <th className="w-[8%] border-r border-black px-1 py-1.5">
+                    QTY.
+                  </th>
+                  <th className="w-[9%] border-r border-black px-1 py-1.5">
+                    UNIT
+                  </th>
+                  <th className="w-[26%] border-r border-black px-1 py-1.5">
+                    DESCRIPTION
+                  </th>
+                  <th className="w-[16%] border-r border-black px-1 py-1.5">
+                    {absEntity1 || 'NAME OF ENTITY'}
+                  </th>
+                  <th className="w-[16%] border-r border-black px-1 py-1.5">
+                    {absEntity2 || 'NAME OF ENTITY'}
+                  </th>
+                  <th className="w-[16%] px-1 py-1.5">
+                    {absEntity3 || 'NAME OF ENTITY'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {absRows.map((row, index) => (
+                  <tr key={row.id} className="border-b border-black">
+                    <td className="border-r border-black px-1 py-2.5 text-center">
+                      {index + 1}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 text-center">
+                      {row.qty || ''}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 text-center">
+                      {row.unit}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 break-words">
+                      {row.description}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 text-right">
+                      {row.bid1 ? formatNumber(row.bid1) : ''}
+                    </td>
+                    <td className="border-r border-black px-1 py-2.5 text-right">
+                      {row.bid2 ? formatNumber(row.bid2) : ''}
+                    </td>
+                    <td className="px-1 py-2.5 text-right">
+                      {row.bid3 ? formatNumber(row.bid3) : ''}
+                    </td>
+                  </tr>
+                ))}
+                {Array.from({ length: blankCount }).map((_, idx) => (
+                  <tr key={`abs-blank-${idx}`} className="border-b border-black">
+                    {Array.from({ length: 7 }).map((__, cell) => (
+                      <td
+                        key={cell}
+                        className={`${cell < 6 ? 'border-r border-black' : ''} py-3.5`}
+                      >
+                        &nbsp;
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <p className="text-[10px] leading-snug text-left pt-1">
+              We hereby certify that at the time, place and date indicated above,
+              we opened the bids for the above listed equipment/supplies and the
+              above is the true and correct abstract thereof. We further certify
+              that the lowest price offered by the different bidders is indicated
+              by means of checks marks. The provisions of the FLAG LAW have been
+              applied.
+            </p>
+
+            <div className="grid grid-cols-12 gap-2 pt-5 text-[9px] font-bold">
+              <div className="col-span-4 text-center">
+                <p className="inline-block border-b border-black pb-0.5 uppercase">
+                  {absForwardedBy}
+                </p>
+                <p className="pt-0.5">APPROVED FORWARDED</p>
+              </div>
+              <div className="col-span-4">
+                <p>WINNING BIDDER:</p>
+                <p className="pl-6 uppercase break-words">{absWinner}</p>
+              </div>
+              <div className="col-span-4 text-center">
+                <p className="inline-block border-b border-black pb-0.5 uppercase">
+                  {absActionBy}
+                </p>
+                <p className="pt-0.5">ACTION COMMITTEE TAKEN</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-x-3 gap-y-4 pt-6 text-center text-[8px]">
+              {topCommitteeRow.map(([name, role], idx) => (
+                <div key={`abs-top-${idx}`} className="min-w-0">
+                  <p className="inline-block border-b border-black pb-0.5 uppercase break-words">
+                    {name}
+                  </p>
+                  <p className="pt-0.5">{role}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-4 gap-x-3 gap-y-4 pt-3 text-center text-[8px]">
+              {bottomCommitteeRow.map(([name, role], idx) => (
+                <div key={`abs-bot-${idx}`} className="min-w-0">
+                  <p className="inline-block border-b border-black pb-0.5 uppercase break-words">
+                    {name}
+                  </p>
+                  <p className="pt-0.5">{role}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
+      case 'po': {
+        return (
+          <div className="w-full max-w-full overflow-hidden text-xs text-slate-950">
+            <h1 className="text-center text-sm font-bold uppercase mb-3">
+              PURCHASE ORDER
+            </h1>
+
+            <div className="border border-black text-[10px]">
+              <div className="grid grid-cols-12 border-b border-black">
+                <div className="col-span-6 px-2 py-1.5 font-bold">
+                  Barangay: <span>KAUSWAGAN</span>
+                </div>
+                <div className="col-span-6 px-2 py-1.5">
+                  <p>
+                    City/Municipality: <strong>CAGAYAN DE ORO</strong>
+                  </p>
+                  <p>
+                    Province: <strong>MISAMIS ORIENTAL</strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-12 border-b border-black">
+                <div className="col-span-6 px-2 py-1.5 space-y-1">
+                  <p>
+                    Supplier: <strong>{poSupplier}</strong>
+                  </p>
+                  <p>
+                    Address: <strong>{poAddress}</strong>
+                  </p>
+                  <p>
+                    TIN: <strong>{poTin}</strong>
+                  </p>
+                </div>
+                <div className="col-span-6 px-2 py-1.5 space-y-1">
+                  <p>
+                    PO No.: <strong>{poNumber}</strong>
+                  </p>
+                  <p>
+                    Date: <strong>{poDate}</strong>
+                  </p>
+                  <p>Mode of Procurement:</p>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {(
+                      ['Shopping', 'Negotiated', 'Over the Counter'] as const
+                    ).map((mode) => (
+                      <span
+                        key={mode}
+                        className="inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <span className="inline-flex h-3 w-3 items-center justify-center text-[10px] font-bold">
+                          {poMode === mode ? '✓' : ''}
+                        </span>
+                        {mode}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-b border-black px-2 py-1.5 leading-snug">
+                <p>Gentlemen:</p>
+                <p className="pl-5">
+                  Please deliver to this office the following articles subject to
+                  the terms and conditions contained herein.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-12 border-b border-black px-2 py-1.5">
+                <div className="col-span-6 space-y-1">
+                  <p>
+                    Place of delivery:{' '}
+                    <span className="underline">
+                      <InlineEditable
+                        value={poDeliveryPlace}
+                        onChange={setPoDeliveryPlace}
+                      />
+                    </span>
+                  </p>
+                  <p>
+                    Date of delivery:{' '}
+                    <span className="underline">
+                      <InlineEditable
+                        value={poDeliveryDate}
+                        onChange={setPoDeliveryDate}
+                      />
+                    </span>
+                  </p>
+                </div>
+                <div className="col-span-6 space-y-1">
+                  <p>
+                    Delivery Term:{' '}
+                    <span className="inline-block min-w-28 border-b border-black">
+                      <InlineEditable
+                        value={poDeliveryTerm}
+                        onChange={setPoDeliveryTerm}
+                        placeholder=" "
+                      />
+                    </span>
+                  </p>
+                  <p>
+                    Payment Term:{' '}
+                    <span className="inline-block min-w-28 border-b border-black">
+                      <InlineEditable
+                        value={poPaymentTerm}
+                        onChange={setPoPaymentTerm}
+                        placeholder=" "
+                      />
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <table className="w-full table-fixed border-collapse text-[10px]">
+                <thead>
+                  <tr className="border-b border-black text-center font-bold">
+                    <th className="w-[15%] border-r border-black px-1 py-1.5">
+                      UNIT
+                    </th>
+                    <th className="w-[37%] border-r border-black px-1 py-1.5">
+                      PARTICULARS
+                    </th>
+                    <th className="w-[16%] border-r border-black px-1 py-1.5">
+                      QUANTITY
+                    </th>
+                    <th className="w-[16%] border-r border-black px-1 py-1.5">
+                      UNIT COST
+                    </th>
+                    <th className="w-[16%] px-1 py-1.5">AMOUNT</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {poItems.map((row) => {
+                    const amount = row.qty * row.unitCost;
+                    return (
+                      <tr key={row.id} className="border-b border-black">
+                        <td className="border-r border-black px-1 py-2 text-center">
+                          {row.unit}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 text-center break-words">
+                          {row.description}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 text-center">
+                          {row.qty || ''}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 text-right">
+                          {row.unitCost ? formatNumber(row.unitCost) : ''}
+                        </td>
+                        <td className="px-1 py-2 text-right">
+                          {amount ? formatNumber(amount) : ''}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="border-b border-black font-bold">
+                    <td className="border-r border-black py-2">&nbsp;</td>
+                    <td className="border-r border-black py-2">&nbsp;</td>
+                    <td className="border-r border-black py-2">&nbsp;</td>
+                    <td className="border-r border-black px-2 py-2 text-right">
+                      TOTAL
+                    </td>
+                    <td className="px-2 py-2 text-center">
+                      Php {poTotal ? formatNumber(poTotal) : ''}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="border-b border-black px-2 py-2 leading-snug">
+                <p>
+                  In case of failure to make full delivery within the time
+                  specified above, a penalty of one-tenth (1/10) of one percent
+                  for every day of delay shall be imposed.
+                </p>
+                <div className="pt-6 flex justify-end">
+                  <div className="w-60 text-center">
+                    <p className="text-left">Very truly yours,</p>
+                    <p className="mt-10 inline-block border-b border-black pb-0.5 uppercase">
+                      {poChair}
+                    </p>
+                    <p>{poChairRole}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-12 text-[10px]">
+                <div className="col-span-6 border-r border-black p-2">
+                  <p>Conforme:</p>
+                  <div className="mt-10 text-center">
+                    <p className="inline-block border-b border-black pb-0.5 uppercase">
+                      <InlineEditable
+                        value={poConforme}
+                        onChange={setPoConforme}
+                      />
+                    </p>
+                    <p>(Signature over Printed Name)</p>
+                    <p>Supplier</p>
+                    <p className="mx-auto mt-6 w-48 border-b border-black">
+                      &nbsp;
+                    </p>
+                    <p>Date</p>
+                  </div>
+                </div>
+                <div className="col-span-6 p-2">
+                  <p>Existence of Availability Appropriations of</p>
+                  <p className="pt-4 text-center">Date</p>
+                  <div className="mt-4 text-center">
+                    <p className="inline-block border-b border-black pb-0.5 uppercase">
+                      {poBudgetOfficer}
+                    </p>
+                    <p>(Signature over Printed Name)</p>
+                    <p>Budget Monitoring Officer</p>
+                    <p className="mx-auto mt-6 w-48 border-b border-black">
+                      &nbsp;
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      case 'iar': {
+        return (
+          <div className="w-full max-w-full overflow-hidden text-xs text-slate-950">
+            <h1 className="text-center text-sm font-bold uppercase mb-4">
+              INSPECTION AND ACCEPTANCE REPORT
+            </h1>
+
+            <div className="border border-black text-[10px]">
+              <div className="border-b border-black p-2 space-y-0.5 leading-snug">
+                <p>
+                  Barangay: <strong>Kauswagan</strong>
+                </p>
+                <p>
+                  City/Municipality: <strong>Cagayan de Oro City</strong>
+                </p>
+                <p>
+                  Province: <strong>Misamis Oriental</strong>
+                </p>
+              </div>
+
+              <div className="grid grid-cols-12 gap-2 border-b border-black p-2">
+                <div className="col-span-5 space-y-2">
+                  <p>
+                    Supplier:{' '}
+                    <InlineEditable
+                      value={iarSupplier}
+                      onChange={setIarSupplier}
+                    />
+                  </p>
+                  <p>
+                    Address:{' '}
+                    <InlineEditable
+                      value={iarAddress}
+                      onChange={setIarAddress}
+                    />
+                  </p>
+                  <p>
+                    P.O No:{' '}
+                    <strong>
+                      <InlineEditable value={iarPoNo} onChange={setIarPoNo} />
+                    </strong>
+                  </p>
+                </div>
+                <div className="col-span-7 space-y-2">
+                  <div className="grid grid-cols-3 gap-2">
+                    <p>
+                      Invoice No.:{' '}
+                      <InlineEditable
+                        value={iarInvoiceNo}
+                        onChange={setIarInvoiceNo}
+                      />
+                    </p>
+                    <p>
+                      AIR No.:{' '}
+                      <InlineEditable value={iarAirNo} onChange={setIarAirNo} />
+                    </p>
+                    <p>
+                      CNTRL/RIS No.:{' '}
+                      <InlineEditable value={iarRisNo} onChange={setIarRisNo} />
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <p>
+                      Invoice Date:{' '}
+                      <InlineEditable
+                        value={iarInvoiceDate}
+                        onChange={(v) =>
+                          setIarInvoiceDate(formatAutoDashDate(v))
+                        }
+                      />
+                    </p>
+                    <p>
+                      Date:{' '}
+                      <InlineEditable
+                        value={iarAirDate}
+                        onChange={(v) => setIarAirDate(formatAutoDashDate(v))}
+                      />
+                    </p>
+                    <p>
+                      Date:{' '}
+                      <InlineEditable
+                        value={iarRisDate}
+                        onChange={(v) => setIarRisDate(formatAutoDashDate(v))}
+                      />
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <table className="w-full table-fixed border-collapse text-[10px]">
+                <thead>
+                  <tr className="border-b border-black text-center font-bold">
+                    <th className="w-[24%] border-r border-black px-1 py-1.5">
+                      UNIT
+                    </th>
+                    <th className="w-[46%] border-r border-black px-1 py-1.5">
+                      DESCRIPTION
+                    </th>
+                    <th className="w-[30%] px-1 py-1.5">QUANTITY</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {iarItems.map((row) => (
+                    <tr key={row.id} className="border-b border-black">
+                      <td className="border-r border-black px-1 py-3 text-center">
+                        {row.unit}
+                      </td>
+                      <td className="border-r border-black px-1 py-3 break-words">
+                        {row.description}
+                      </td>
+                      <td className="px-1 py-3 text-center">
+                        {row.qty || ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="grid grid-cols-2 border-b border-black text-center text-[10px] font-bold">
+                <div className="border-r border-black py-1.5">INSPECTION</div>
+                <div className="py-1.5">ACCEPTANCE</div>
+              </div>
+
+              <div className="grid grid-cols-2 text-[10px]">
+                <div className="border-r border-black p-2.5 space-y-5">
+                  <p>
+                    Date Inspected:{' '}
+                    <span className="inline-block min-w-24 border-b border-black">
+                      <InlineEditable
+                        value={iarDateInspected}
+                        onChange={(v) =>
+                          setIarDateInspected(formatAutoDashDate(v))
+                        }
+                      />
+                    </span>
+                  </p>
+                  <div className="flex items-start gap-2.5 pl-2">
+                    <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-black text-[8px] text-white">
+                      •
+                    </span>
+                    <span className="font-bold leading-snug">
+                      Inspected, verified and found Ok to quantity and
+                      specifications
+                    </span>
+                  </div>
+                  <div className="pt-10 text-center">
+                    <p className="inline-block border-b border-black pb-0.5 font-bold uppercase">
+                      {iarTreasurer}
+                    </p>
+                    <p>SK Treasurer</p>
+                  </div>
+                </div>
+
+                <div className="p-2.5 space-y-5">
+                  <p>
+                    Date Received:{' '}
+                    <span className="inline-block min-w-24 border-b border-black">
+                      <InlineEditable
+                        value={iarDateReceived}
+                        onChange={(v) =>
+                          setIarDateReceived(formatAutoDashDate(v))
+                        }
+                      />
+                    </span>
+                  </p>
+                  <div className="space-y-1.5 pl-4 font-bold">
+                    <p className="flex items-center gap-2">
+                      <span className="inline-flex h-3.5 w-3.5 items-center justify-center text-xs">
+                        {iarStatus === 'Complete' ? '•' : '◦'}
+                      </span>
+                      Complete
+                    </p>
+                    <p className="flex items-center gap-2">
+                      <span className="inline-flex h-3.5 w-3.5 items-center justify-center text-xs">
+                        {iarStatus === 'Partial' ? '•' : '◦'}
+                      </span>
+                      Partial
+                    </p>
+                  </div>
+                  <div className="pt-10 text-center">
+                    <p className="inline-block border-b border-black pb-0.5 font-bold uppercase">
+                      {iarInspector}
+                    </p>
+                    <p>Inspection Officer</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
     }
   };
 
-  const renderPaperSheetContent = () =>
-    renderPaperSheetFromData({
-      activeTab,
-      dvNumber,
-      dvDate,
-      dvPayeeName,
-      dvPayeeAddress,
-      dvPayeeTin,
-      dvItems,
-      dvReceivedBy,
-      dvReceivedDate,
-      dvCheckNo,
-      dvCheckDate,
-      dvBankName,
-      dvBankBranch,
-      dvOrNo,
-      dvOrDate,
-      skcNumber,
-      skcDate,
-      skcBankTitle,
-      skcBankName,
-      skcBankAddress,
-      skcCheckItems,
-      skcDeliveredDate,
-      skcReceivedBy,
-      skcReceivedDate,
-      lrNumber,
-      lrDate,
-      lrItems,
-      lrCashAdvanceDvNo,
-      lrCashAdvanceDvDate,
-      lrCashAdvanceAmount,
-      lrRefundOrNo,
-      lrRefundOrDate,
-      lrRefundAmount,
-      lrAccountableOfficial,
-      lrAccountableDate,
-      lrChairpersonDate,
-      lrTreasurerDate,
-      rerNumber,
-      rerDate,
-      rerPayeeName,
-      rerOfficialDesignation,
-      rerItems,
-      rerCertifiedDate,
-      rerApprovedDate,
-    });
-
-  const renderRecordDocumentPreview = (
-    rec: DisbursementDbRecord,
-    controls?: {
-      zoom?: number;
-      page?: number;
-      onZoomChange?: (nextZoom: number) => void;
-      onPageChange?: (nextPage: number) => void;
-    }
-  ) => {
+  const renderRecordDocumentPreview = (rec: ProcurementDbRecord) => {
     const p = rec.payload;
-    const recDocType: DisbursementTabKey = p?.activeTab || rec.docType;
+    const docType = p?.activeTab || rec.docType;
     const recPaperSize: PaperSizeKey = p?.paperSize || 'a4';
     const recOrientation: PaperOrientation = p?.orientation || 'portrait';
     const spec = PAPER_DIMENSIONS[recPaperSize];
@@ -3397,6 +4782,542 @@ const resetZoom = () => setPreviewZoom(100);
     const minHeightMm =
       recOrientation === 'portrait' ? spec.heightMm : spec.widthMm;
 
+    const renderPreviewInner = () => {
+      if (docType === 'pr') {
+        const cleanCellValue = (value: unknown): string => {
+          const text = String(value ?? '').trim();
+          return !text || /^(?:—|–|-|−)+$/u.test(text) ? '' : text;
+        };
+        const items = (Array.isArray(p?.prItems) ? p.prItems : []).filter((row) =>
+          Number(row?.qty) > 0 ||
+          Number(row?.unitCost) > 0 ||
+          Boolean(cleanCellValue(row?.unit)) ||
+          Boolean(cleanCellValue(row?.description))
+        );
+        const total = items.reduce((s, r) => s + (Number(r.qty) || 0) * (Number(r.unitCost) || 0), 0);
+        const blanks = Math.max(0, 3 - items.length);
+        const prDateDisplay = p?.prFormDate || rec.dateText || '';
+        return (
+          <div className="text-xs text-slate-950 space-y-4">
+            <h1 className="text-center text-sm font-bold uppercase tracking-wide">
+              PURCHASE REQUEST
+            </h1>
+            <div className="grid grid-cols-12 gap-x-3 gap-y-0.5 text-[11px]">
+              <div className="col-span-7">
+                Barangay: <strong>Kauswagan</strong>
+              </div>
+              <div className="col-span-5">
+                P.R No.: <strong>{p?.prFormNo || rec.finalId}</strong>
+              </div>
+              <div className="col-span-7">
+                City/Municipality: <strong>Cagayan De Oro</strong>
+              </div>
+              <div className="col-span-5">
+                Date: <strong className="underline">{prDateDisplay}</strong>
+              </div>
+              <div className="col-span-7">
+                Province: <strong>Misamis Oriental</strong>
+              </div>
+            </div>
+            <div>
+              <h2 className="text-center font-bold uppercase text-xs mb-2">
+                REQUISITION
+              </h2>
+              <div className="border border-black">
+                <table className="w-full table-fixed border-collapse text-[10px]">
+                  <thead>
+                    <tr className="border-b border-black text-center font-bold">
+                      <th className="w-[12%] border-r border-black px-1 py-1.5">
+                        ITEM/ NUMBER
+                      </th>
+                      <th className="w-[9%] border-r border-black px-1 py-1.5">
+                        QTY
+                      </th>
+                      <th className="w-[11%] border-r border-black px-1 py-1.5">
+                        UNIT
+                      </th>
+                      <th className="w-[31%] border-r border-black px-1 py-1.5">
+                        ITEM DESCRIPTION
+                      </th>
+                      <th className="w-[18%] border-r border-black px-1 py-1.5">
+                        ESTIMATED UNIT COST
+                      </th>
+                      <th className="w-[19%] px-1 py-1.5">ESTIMATED AMOUNT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((row) => (
+                      <tr key={row.id} className="border-b border-black">
+                        <td className="border-r border-black px-1 py-2 text-center">
+                          {row.itemNo}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 text-center">
+                          {row.qty || ''}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 text-center">
+                          {row.unit}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 break-words">
+                          {row.description}
+                        </td>
+                        <td className="border-r border-black px-1 py-2 text-right">
+                          {row.unitCost ? formatNumber(row.unitCost) : ''}
+                        </td>
+                        <td className="px-1 py-2 text-right">
+                          {Number(row.qty) > 0 && Number(row.unitCost) > 0
+                            ? formatNumber(Number(row.qty) * Number(row.unitCost))
+                            : ''}
+                        </td>
+                      </tr>
+                    ))}
+                    {Array.from({ length: blanks }).map((_, idx) => (
+                      <tr key={`pv-pr-${idx}`} className="border-b border-black">
+                        {Array.from({ length: 6 }).map((__, cell) => (
+                          <td
+                            key={cell}
+                            className={`${cell < 5 ? 'border-r border-black' : ''} py-3`}
+                          >
+                            &nbsp;
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="grid grid-cols-12 border-b border-black text-[11px]">
+                  <div className="col-span-9 border-r border-black px-2 py-1 font-bold">
+                    Amount in Words:{' '}
+                    <span className="uppercase">
+                      {total ? amountToPesoWords(total) : ''}
+                    </span>
+                  </div>
+                  <div className="col-span-3 flex items-center justify-between gap-2 px-2 py-1 font-bold">
+                    <span>Php</span>
+                    <span className="tabular-nums">{total > 0 ? formatNumber(total) : ''}</span>
+                  </div>
+                </div>
+                <div className="px-2 py-1 text-[11px] font-bold">
+                  Purpose:{' '}
+                  <span className="font-normal">
+                    {p?.prPurpose || rec.title}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-10 pt-8 text-[11px]">
+              <div>
+                <p>Requested by:</p>
+                <div className="mt-8 text-center">
+                  <p className="font-bold uppercase">
+                    {p?.prRequestedBy || ''}
+                  </p>
+                  <p>{p?.prRequestedRole || 'Requesting Officer'}</p>
+                  <p className="pt-2 underline">{prDateDisplay}</p>
+                  <p>Date</p>
+                </div>
+              </div>
+              <div>
+                <p>Approved by:</p>
+                <div className="mt-8 text-center">
+                  <p className="font-bold uppercase">{FIXED_SK_CHAIRPERSON}</p>
+                  <p>SK Chairperson</p>
+                  <p className="pt-2 underline">{prDateDisplay}</p>
+                  <p>Date</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      if (docType === 'rfq') {
+        const items = Array.isArray(p?.rfqItems) ? p.rfqItems : [];
+        const blanks = Math.max(0, 1 - items.length);
+        return (
+          <div className="w-full max-w-full overflow-visible text-xs text-slate-950 space-y-3">
+            {renderBarangayHeader('REQUEST FOR QUOTATION')}
+            <div className="flex justify-between gap-4 text-[11px]">
+              <p>
+                Purchase Request Number:{' '}
+                <strong className="underline">{p?.rfqPrNo || ''}</strong>
+              </p>
+              <p>
+                Date:{' '}
+                <span className="inline-block min-w-28 border-b border-black">
+                  {p?.rfqDate || rec.dateText || ''}
+                </span>
+              </p>
+            </div>
+            <div className="space-y-3 pt-1 text-[11px]">
+              <div>
+                <span className="inline-block w-72 border-b border-black">
+                  {p?.rfqDealer || ''}
+                </span>
+                <p className="w-72 text-center">(Dealer)</p>
+              </div>
+              <div>
+                <span className="inline-block w-72 border-b border-black">
+                  {p?.rfqAddress || ''}
+                </span>
+                <p className="w-72 text-center">(Address)</p>
+              </div>
+            </div>
+            <div className="text-[11px] leading-snug pt-1">
+              <p className="uppercase">SIR/MA’AM:</p>
+              <p className="mt-1 pl-6 text-left">
+                Please quote the article issued listed hereunder with its
+                corresponding specification FOD{' '}
+                <span className="inline-block min-w-24 border-b border-black">
+                  {p?.rfqFod || ''}
+                </span>{' '}
+                stated in your Quotation the shortest time of delivery from the
+                receipts of Purchase Order. If available, please furnish
+                catalogues, description brochures or other literature about the
+                articles. In case you do not have items specified as called for,
+                feel free to offer such a product which you are now having in
+                stock, provided that the same is the equivalent of what is
+                desired. If you are the manufacturer or exclusive distributor of
+                these articles in this City, please indicate in your quotation.
+                State also how long your quotation will remain effective. Deposit
+                your quotations in an envelope and seal it securely as send it to
+                Barangay Kauswagan. Mark the said envelope.
+              </p>
+            </div>
+            <div className="grid grid-cols-12 items-end gap-2 pt-2 text-[11px]">
+              <div className="col-span-6">
+                PROPOSAL/ QUOTATION:{' '}
+                <strong className="underline">{p?.rfqProposal || ''}</strong>
+              </div>
+              <div className="col-span-6 text-center">
+                <p className="font-bold uppercase">
+                  {p?.rfqBacChair || FIXED_ABS_BAC_CHAIR}
+                </p>
+                <p className="font-bold uppercase">SK BAC CHAIRMAN</p>
+              </div>
+            </div>
+            <table className="w-full table-fixed border-collapse border border-black text-[10px]">
+              <thead>
+                <tr className="border-b border-black text-center font-bold">
+                  <th className="w-[12%] border-r border-black px-1 py-1.5">ITEM/ NUMBER</th>
+                  <th className="w-[9%] border-r border-black px-1 py-1.5">QTY</th>
+                  <th className="w-[10%] border-r border-black px-1 py-1.5">UNIT</th>
+                  <th className="w-[35%] border-r border-black px-1 py-1.5">ITEM DESCRIPTION</th>
+                  <th className="w-[17%] border-r border-black px-1 py-1.5">ESTIMATED UNIT COST</th>
+                  <th className="w-[17%] px-1 py-1.5">ESTIMATED AMOUNT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((row) => (
+                  <tr key={row.id} className="border-b border-black">
+                    <td className="border-r border-black px-1 py-2.5 text-center">{row.itemNo}</td>
+                    <td className="border-r border-black px-1 py-2.5 text-center">{row.qty || ''}</td>
+                    <td className="border-r border-black px-1 py-2.5 text-center">{row.unit}</td>
+                    <td className="border-r border-black px-1 py-2.5 break-words">{row.description}</td>
+                    <td className="border-r border-black px-1 py-2.5">&nbsp;</td>
+                    <td className="px-1 py-2.5">&nbsp;</td>
+                  </tr>
+                ))}
+                {Array.from({ length: blanks }).map((_, idx) => (
+                  <tr key={`rfq-blank-${idx}`} className="border-b border-black">
+                    {Array.from({ length: 6 }).map((__, cell) => (
+                      <td key={cell} className={`${cell < 5 ? 'border-r border-black' : ''} py-3`}>&nbsp;</td>
+                    ))}
+                  </tr>
+                ))}
+                <tr>
+                  <td colSpan={4} className="border-r border-black px-1 py-1">&nbsp;</td>
+                  <td className="border-r border-black px-1 py-1 text-right font-bold">Total:</td>
+                  <td className="px-1 py-1">&nbsp;</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="pt-2 text-[11px] leading-relaxed">
+              <p>
+                Delivery will be{' '}
+                <span className="inline-block min-w-28 border-b border-black">
+                  {p?.rfqDeliveryWillBe || ''}
+                </span>{' '}
+                FOB{' '}
+                <span className="inline-block min-w-28 border-b border-black">
+                  {p?.rfqFob || ''}
+                </span>{' '}
+                is not the exclusive dealer or manufacturer of the article
+                specified above, in the City of Cagayan de Oro, the above prices
+                quoted are good items/unit{' '}
+                <span className="inline-block min-w-24 border-b border-black">
+                  {p?.rfqGoodItemsUnitYear || ''}
+                </span>{' '}
+                2024.
+              </p>
+
+              <div className="pt-10 flex justify-end">
+                <div className="w-60 text-center">
+                  <p className="text-left font-bold">Very truly yours,</p>
+                  <p className="mt-10 border-b border-black">&nbsp;</p>
+                  <p className="pt-0.5">Printed Name &amp; Signature</p>
+                  <p className="mt-2 text-left">Date:</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      if (docType === 'abstract') {
+        const rows = Array.isArray(p?.absRows) ? p.absRows : [];
+        return (
+          <div className="text-xs text-slate-950 space-y-2">
+            {renderBarangayHeader('ABSTRACT OF QUOTATION')}
+            <div className="grid grid-cols-12 gap-2 text-[10px] font-bold">
+              <div className="col-span-7 space-y-0.5">
+                <p>
+                  ABSTRACT OF PROPOSAL:{' '}
+                  <span className="underline">
+                    {p?.absProposal || rec.title}
+                  </span>
+                </p>
+                <p>
+                  PER P.R NO:{' '}
+                  <span className="underline">{p?.absPrNo || ''}</span>
+                </p>
+              </div>
+              <div className="col-span-5 space-y-0.5">
+                <p>
+                  DATED:{' '}
+                  <span className="underline">
+                    {p?.absDated || rec.dateText || ''}
+                  </span>
+                </p>
+                <p>DATE/TIME OPENED: {p?.absOpened || ''}</p>
+              </div>
+            </div>
+            <table className="w-full table-fixed border-collapse border border-black text-[9px]">
+              <thead>
+                <tr className="border-b border-black text-center font-bold">
+                  <th
+                    colSpan={4}
+                    className="border-r border-black px-1 py-1"
+                  >
+                    &nbsp;
+                  </th>
+                  <th colSpan={3} className="px-1 py-1">
+                    PROPOSAL AND/OR PRICE QUOTATION OF BIDDERS
+                  </th>
+                </tr>
+                <tr className="border-b border-black text-center font-bold">
+                  <th className="border-r border-black px-1 py-1">ITEM NO.</th>
+                  <th className="border-r border-black px-1 py-1">QTY.</th>
+                  <th className="border-r border-black px-1 py-1">UNIT</th>
+                  <th className="border-r border-black px-1 py-1">
+                    DESCRIPTION
+                  </th>
+                  <th className="border-r border-black px-1 py-1">
+                    {p?.absEntity1 || 'NAME OF ENTITY'}
+                  </th>
+                  <th className="border-r border-black px-1 py-1">
+                    {p?.absEntity2 || 'NAME OF ENTITY'}
+                  </th>
+                  <th className="px-1 py-1">
+                    {p?.absEntity3 || 'NAME OF ENTITY'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, index) => (
+                  <tr key={r.id} className="border-b border-black">
+                    <td className="border-r border-black px-1 py-1.5 text-center">
+                      {index + 1}
+                    </td>
+                    <td className="border-r border-black px-1 py-1.5 text-center">
+                      {r.qty || ''}
+                    </td>
+                    <td className="border-r border-black px-1 py-1.5 text-center">
+                      {r.unit}
+                    </td>
+                    <td className="border-r border-black px-1 py-1.5 break-words">
+                      {r.description}
+                    </td>
+                    <td className="border-r border-black px-1 py-1.5 text-right">
+                      {r.bid1 ? formatNumber(r.bid1) : ''}
+                    </td>
+                    <td className="border-r border-black px-1 py-1.5 text-right">
+                      {r.bid2 ? formatNumber(r.bid2) : ''}
+                    </td>
+                    <td className="px-1 py-1.5 text-right">
+                      {r.bid3 ? formatNumber(r.bid3) : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-[10px] pt-1">
+              WINNING BIDDER: <strong>{p?.absWinner || ''}</strong>
+            </p>
+          </div>
+        );
+      }
+
+      if (docType === 'po') {
+        const items = Array.isArray(p?.poItems) ? p.poItems : [];
+        const total = items.reduce((s, r) => s + r.qty * r.unitCost, 0);
+        return (
+          <div className="text-xs text-slate-950">
+            <h1 className="text-center text-sm font-bold uppercase mb-3">
+              PURCHASE ORDER
+            </h1>
+            <div className="border border-black text-[10px]">
+              <div className="grid grid-cols-12 border-b border-black">
+                <div className="col-span-6 p-2 font-bold">
+                  Barangay: <span>KAUSWAGAN</span>
+                </div>
+                <div className="col-span-6 p-2">
+                  <p>
+                    City/Municipality: <strong>CAGAYAN DE ORO</strong>
+                  </p>
+                  <p>
+                    Province: <strong>MISAMIS ORIENTAL</strong>
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-12 border-b border-black">
+                <div className="col-span-6 p-2 space-y-1">
+                  <p>
+                    Supplier: <strong>{p?.poSupplier || rec.title}</strong>
+                  </p>
+                  <p>Address: {p?.poAddress || ''}</p>
+                  <p>TIN: {p?.poTin || ''}</p>
+                </div>
+                <div className="col-span-6 p-2 space-y-1">
+                  <p>
+                    PO No.: <strong>{p?.poNumber || rec.finalId}</strong>
+                  </p>
+                  <p>Date: {p?.poDate || rec.dateText || ''}</p>
+                  <p>
+                    Mode of Procurement:{' '}
+                    <strong>{p?.poMode || 'Shopping'}</strong>
+                  </p>
+                </div>
+              </div>
+              <table className="w-full table-fixed border-collapse text-[10px]">
+                <thead>
+                  <tr className="border-b border-black text-center font-bold">
+                    <th className="w-[15%] border-r border-black px-1 py-1">
+                      UNIT
+                    </th>
+                    <th className="w-[37%] border-r border-black px-1 py-1">
+                      PARTICULARS
+                    </th>
+                    <th className="w-[16%] border-r border-black px-1 py-1">
+                      QUANTITY
+                    </th>
+                    <th className="w-[16%] border-r border-black px-1 py-1">
+                      UNIT COST
+                    </th>
+                    <th className="w-[16%] px-1 py-1">AMOUNT</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((row) => (
+                    <tr key={row.id} className="border-b border-black">
+                      <td className="border-r border-black px-1 py-1.5 text-center">
+                        {row.unit}
+                      </td>
+                      <td className="border-r border-black px-1 py-1.5 text-center break-words">
+                        {row.description}
+                      </td>
+                      <td className="border-r border-black px-1 py-1.5 text-center">
+                        {row.qty || ''}
+                      </td>
+                      <td className="border-r border-black px-1 py-1.5 text-right">
+                        {row.unitCost ? formatNumber(row.unitCost) : ''}
+                      </td>
+                      <td className="px-1 py-1.5 text-right">
+                        {row.qty * row.unitCost
+                          ? formatNumber(row.qty * row.unitCost)
+                          : ''}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold">
+                    <td colSpan={3} />
+                    <td className="border-l border-black px-1 py-1 text-right">
+                      TOTAL
+                    </td>
+                    <td className="px-1 py-1 text-center">
+                      Php {total ? formatNumber(total) : ''}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      }
+
+      const items = Array.isArray(p?.iarItems) ? p.iarItems : [];
+      return (
+        <div className="text-xs text-slate-950">
+          <h1 className="text-center text-sm font-bold uppercase mb-3">
+            INSPECTION AND ACCEPTANCE REPORT
+          </h1>
+          <div className="border border-black text-[10px]">
+            <div className="border-b border-black p-2 space-y-0.5">
+              <p>
+                Barangay: <strong>Kauswagan</strong>
+              </p>
+              <p>
+                City/Municipality: <strong>Cagayan de Oro City</strong>
+              </p>
+              <p>
+                Province: <strong>Misamis Oriental</strong>
+              </p>
+            </div>
+            <div className="grid grid-cols-12 border-b border-black p-2 gap-2">
+              <div className="col-span-6 space-y-1">
+                <p>Supplier: {p?.iarSupplier || rec.title}</p>
+                <p>Address: {p?.iarAddress || ''}</p>
+                <p>
+                  P.O No: <strong>{p?.iarPoNo || ''}</strong>
+                </p>
+              </div>
+              <div className="col-span-6 space-y-1">
+                <p>Invoice No.: {p?.iarInvoiceNo || ''}</p>
+                <p>AIR No.: {p?.iarAirNo || ''}</p>
+                <p>CNTRL/RIS No.: {p?.iarRisNo || ''}</p>
+              </div>
+            </div>
+            <table className="w-full table-fixed border-collapse text-[10px]">
+              <thead>
+                <tr className="border-b border-black text-center font-bold">
+                  <th className="w-[24%] border-r border-black px-1 py-1">
+                    UNIT
+                  </th>
+                  <th className="w-[46%] border-r border-black px-1 py-1">
+                    DESCRIPTION
+                  </th>
+                  <th className="w-[30%] px-1 py-1">QUANTITY</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((row) => (
+                  <tr key={row.id} className="border-b border-black">
+                    <td className="border-r border-black px-1 py-2 text-center">
+                      {row.unit}
+                    </td>
+                    <td className="border-r border-black px-1 py-2 break-words">
+                      {row.description}
+                    </td>
+                    <td className="px-1 py-2 text-center">{row.qty || ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    };
+
     return (
       <StandardDocumentPreview
         key={`${rec.id}-${recPaperSize}-${recOrientation}`}
@@ -3404,82 +5325,25 @@ const resetZoom = () => setPreviewZoom(100);
         paperHeightMm={minHeightMm}
         marginMm={20}
         showZoom
-        renderScale={1.25}
-        zoom={controls?.zoom}
-        activePage={controls?.page}
-        onZoomChange={controls?.onZoomChange}
-        onActivePageChange={controls?.onPageChange}
         refreshKey={`${rec.id}:${rec.updatedAt}`}
       >
         <div
           className="sk-document-paper mx-auto w-full min-w-0 bg-white text-slate-900"
           style={{ boxSizing: 'border-box' }}
         >
-          {renderPaperSheetFromData({
-            activeTab: recDocType,
-            dvNumber: p.dvNumber || rec.finalId,
-            dvDate: p.dvDate || rec.dateText || '',
-            dvPayeeName:
-              p.dvPayeeName || (recDocType === 'dv' ? rec.title : ''),
-            dvPayeeAddress: p.dvPayeeAddress || '',
-            dvPayeeTin: p.dvPayeeTin || '',
-            dvItems: Array.isArray(p.dvItems) ? p.dvItems : [],
-            dvReceivedBy: p.dvReceivedBy || '',
-            dvReceivedDate: p.dvReceivedDate || '',
-            dvCheckNo: p.dvCheckNo || '',
-            dvCheckDate: p.dvCheckDate || '',
-            dvBankName: p.dvBankName || '',
-            dvBankBranch: p.dvBankBranch || '',
-            dvOrNo: p.dvOrNo || '',
-            dvOrDate: p.dvOrDate || '',
-            skcNumber: p.skcNumber || rec.finalId,
-            skcDate: p.skcDate || rec.dateText || '',
-            skcBankTitle: p.skcBankTitle || 'The Bank Manager',
-            skcBankName:
-              p.skcBankName || (recDocType === 'certification' ? rec.title : ''),
-            skcBankAddress: p.skcBankAddress || '',
-            skcCheckItems: Array.isArray(p.skcCheckItems)
-              ? p.skcCheckItems
-              : [],
-            skcDeliveredDate: p.skcDeliveredDate || '',
-            skcReceivedBy: p.skcReceivedBy || '',
-            skcReceivedDate: p.skcReceivedDate || '',
-            lrNumber: p.lrNumber || rec.finalId,
-            lrDate: p.lrDate || rec.dateText || '',
-            lrItems: Array.isArray(p.lrItems) ? p.lrItems : [],
-            lrCashAdvanceDvNo: p.lrCashAdvanceDvNo || '',
-            lrCashAdvanceDvDate: p.lrCashAdvanceDvDate || '',
-            lrCashAdvanceAmount: Number(p.lrCashAdvanceAmount || 0),
-            lrRefundOrNo: p.lrRefundOrNo || '',
-            lrRefundOrDate: p.lrRefundOrDate || '',
-            lrRefundAmount: Number(p.lrRefundAmount || 0),
-            lrAccountableOfficial:
-              p.lrAccountableOfficial ||
-              (recDocType === 'liquidation' ? rec.title : ''),
-            lrAccountableDate: p.lrAccountableDate || '',
-            lrChairpersonDate: p.lrChairpersonDate || '',
-            lrTreasurerDate: p.lrTreasurerDate || '',
-            rerNumber: p.rerNumber || rec.finalId,
-            rerDate: p.rerDate || rec.dateText || '',
-            rerPayeeName:
-              p.rerPayeeName || (recDocType === 'rer' ? rec.title : ''),
-            rerOfficialDesignation: p.rerOfficialDesignation || 'SK Official',
-            rerItems: Array.isArray(p.rerItems) ? p.rerItems : [],
-            rerCertifiedDate: p.rerCertifiedDate || '',
-            rerApprovedDate: p.rerApprovedDate || '',
-          })}
+          {renderPreviewInner()}
         </div>
       </StandardDocumentPreview>
     );
   };
 
   if (dashboardPreviewRecordId && dashboardPreviewTableName) {
-    if (dashboardPreviewLoading) return <div className="flex min-h-[320px] items-center justify-center gap-2 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading the original Disbursement document...</div>;
+    if (dashboardPreviewLoading) return <div className="flex min-h-[320px] items-center justify-center gap-2 text-xs text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading the original Procurement document...</div>;
     if (dashboardPreviewError) return <div className="m-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">{dashboardPreviewError}</div>;
     const dashboardRecord = dbRecords.find((record) => record.id === dashboardPreviewRecordId && record.tableName === dashboardPreviewTableName && !record.isArchived);
     return dashboardRecord
       ? <div className="w-full min-w-0">{renderRecordDocumentPreview(dashboardRecord)}</div>
-      : <div className="flex min-h-[220px] items-center justify-center text-xs text-amber-700">The saved Disbursement document was not found.</div>;
+      : <div className="flex min-h-[220px] items-center justify-center text-xs text-amber-700">The saved Procurement document was not found.</div>;
   }
 
   return (
@@ -3528,6 +5392,8 @@ const resetZoom = () => setPreviewZoom(100);
         onConfirm={() => void handleConfirmSave()}
       />
 
+      <StatusDialog dialog={statusDialog} onClose={closeStatusDialog} />
+
       {isDatabaseDialogOpen && (
         <div
           role="dialog"
@@ -3561,7 +5427,6 @@ const resetZoom = () => setPreviewZoom(100);
                     <th className="px-3 py-2 text-left font-semibold">
                       Document No.
                     </th>
-                    <th className="px-3 py-2 text-left font-semibold">Form</th>
                     <th className="px-3 py-2 text-left font-semibold">Unique ID (UUID)</th>
                     <th className="px-3 py-2 text-left font-semibold">Date</th>
                     <th className="px-3 py-2 text-left font-semibold">Created At</th>
@@ -3576,7 +5441,7 @@ const resetZoom = () => setPreviewZoom(100);
                   {filteredDbRecords.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={8}
+                        colSpan={7}
                         className="px-3 py-6 text-center text-slate-500"
                       >
                         No saved {currentTabMeta.label} records yet.
@@ -3586,10 +5451,7 @@ const resetZoom = () => setPreviewZoom(100);
                     filteredDbRecords.map((rec) => (
                       <tr key={rec.id} className="hover:bg-slate-50">
                         <td className="px-3 py-2 font-mono text-[11px] font-semibold text-sky-900">
-                          {rec.docType === 'dv' ? rec.payload.dvNumber : rec.docType === 'certification' ? rec.payload.skcNumber : rec.docType === 'liquidation' ? rec.payload.lrNumber : rec.payload.rerNumber || ''}
-                        </td>
-                        <td className="px-3 py-2 uppercase text-[11px] font-semibold text-slate-700">
-                          {rec.docType}
+                          {rec.docType === 'pr' ? rec.payload.prFormNo : rec.docType === 'rfq' ? rec.payload.rfqPrNo : rec.docType === 'abstract' ? rec.payload.absPrNo : rec.docType === 'po' ? rec.payload.poNumber : rec.payload.iarPoNo || ''}
                         </td>
                         <td className="px-3 py-2 font-mono text-[10px] text-slate-600 break-all">{rec.id}</td>
                         <td className="px-3 py-2 text-slate-600">
@@ -3602,7 +5464,7 @@ const resetZoom = () => setPreviewZoom(100);
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => { setViewingPreviewZoom(100); setViewingPreviewPage(0); setViewingRecord(rec); }}
+                              onClick={() => setViewingRecord(rec)}
                               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                             >
                               <Eye className="h-3 w-3" /> View
@@ -3633,7 +5495,7 @@ const resetZoom = () => setPreviewZoom(100);
           aria-modal="true"
           className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4"
         >
-          <div className="flex h-[92vh] max-h-[94vh] w-full max-w-[min(96vw,1200px)] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+          <div className="flex max-h-[92vh] w-full max-w-[min(96vw,1200px)] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
               <div className="flex items-center gap-2">
                 <Eye className="h-4 w-4 text-sky-700" />
@@ -3646,7 +5508,7 @@ const resetZoom = () => setPreviewZoom(100);
                 <DatabaseRowOutputActions onPrint={() => handleDatabaseRowPrint(viewingRecord)} onDownload={() => handleDatabaseRowDownload(viewingRecord)} />
                 <button
                   type="button"
-                  onClick={() => { setViewingRecord(null); setViewingPreviewPage(0); setViewingPreviewZoom(100); }}
+                  onClick={() => setViewingRecord(null)}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
                   <X className="h-4 w-4" />
@@ -3654,13 +5516,9 @@ const resetZoom = () => setPreviewZoom(100);
                 </button>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 sm:p-4">
-              {renderRecordDocumentPreview(viewingRecord, {
-                zoom: viewingPreviewZoom,
-                page: viewingPreviewPage,
-                onZoomChange: setViewingPreviewZoom,
-                onPageChange: setViewingPreviewPage,
-              })}
+
+            <div className="overflow-y-auto pt-2">
+              {renderRecordDocumentPreview(viewingRecord)}
             </div>
           </div>
         </div>
@@ -3672,8 +5530,16 @@ const resetZoom = () => setPreviewZoom(100);
           open={true}
           title={editingRecord.title || editingRecord.docType}
           reference={editingRecord.finalId}
-          value={editingRecord.raw}
-          fieldGroups={DISBURSEMENT_EDIT_FIELD_GROUPS[editingRecord.tableName]}
+          value={editingRecord.payload as unknown as Record<string, unknown>}
+          fieldGroups={PROCUREMENT_EDIT_FIELD_GROUPS[editingRecord.docType]}
+          readOnlyFields={editingRecord.docType === 'pr' ? ['prFormNo'] : editingRecord.docType === 'po' ? ['poNumber'] : []}
+          selectOptions={{
+            rfqPrNo: availableDbPrNumbers,
+            absPrNo: availableDbPrNumbers,
+            poMode: ['Shopping', 'Negotiated', 'Over the Counter'],
+            iarPoNo: availableDbPoNumbers,
+            iarStatus: ['Complete', 'Partial'],
+          }}
           saving={isSavingRecordEdit}
           onClose={() => setEditingRecord(null)}
           onSave={handleConfirmEditLoad}
@@ -3687,15 +5553,31 @@ const resetZoom = () => setPreviewZoom(100);
           className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4"
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Archive Record?
-            </h3>
-            <p className="text-xs text-slate-600">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Archive className="h-4 w-4 text-amber-600" />
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Archive Record
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingRecord(null)}
+                className="rounded p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-700 leading-relaxed">
               Are you sure you want to archive{' '}
-              <strong>{deletingRecord.finalId || deletingRecord.title}</strong>{' '}
-              from <code>{deletingRecord.tableName}</code>? The original document remains in Supabase, but it will be hidden from SK Desk.
+              <strong className="text-slate-900">
+                {deletingRecord.finalId || 'Record'} — {deletingRecord.title}
+              </strong>
+              ? The original document remains in Supabase, but it will be hidden from SK Desk.
             </p>
-            <div className="flex justify-end gap-2 pt-2">
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 disabled={isDeleting}
@@ -3717,27 +5599,17 @@ const resetZoom = () => setPreviewZoom(100);
         </div>
       )}
 
-      <StatusDialog
-        dialog={statusDialog}
-        onClose={closeStatusDialog}
-        onRetry={
-          statusDialog.isOffline
-            ? () => {
-                if (!isOfflineNow()) {
-                  closeStatusDialog();
-                  void loadDisbursementRecordsFromSupabase(false);
-                } else {
-                  showNoInternetDialog();
-                }
-              }
-            : undefined
-        }
-      />
-
       <PageTabs
         tabs={TABS.map(({ key, label }) => ({ key, label }))}
         activeTab={activeTab}
-        onChange={(key) => setActiveTab(key as DisbursementTabKey)}
+        onChange={(nextTab) => {
+          setActiveTab(nextTab);
+          if (nextTab === 'abstract') {
+            setOrientation('landscape');
+          } else {
+            setOrientation('portrait');
+          }
+        }}
       />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
@@ -3764,7 +5636,7 @@ const resetZoom = () => setPreviewZoom(100);
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={handleGenerateNewNumberForCurrentTab}
+                onClick={handleStartNewCurrentDocument}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -3785,7 +5657,7 @@ const resetZoom = () => setPreviewZoom(100);
           {renderFormInputs()}
         </StandardFormContainer>
 
-        <div className="xl:col-span-7 space-y-4">
+        <div className="xl:col-span-7 min-w-0 space-y-4">
           <StandardDocumentToolbar
             paperSize={paperSize}
             onPaperSizeChange={(next) => setPaperSize(next)}
@@ -3796,19 +5668,16 @@ const resetZoom = () => setPreviewZoom(100);
                 showNoInternetDialog();
                 return;
               }
-              void (async () => {
-                try {
-                  await loadDisbursementRecordsFromSupabase(false);
-                  setIsDatabaseDialogOpen(true);
-                } catch (err) {
+              void loadProcurementRecordsFromSupabase(false)
+                .then(() => setIsDatabaseDialogOpen(true))
+                .catch((err) => {
                   showStatus(
                     'error',
-                    'Database Unavailable',
+                    'Database Load Failed',
                     'Could not load records from Supabase.',
-                    err instanceof Error ? err.message : undefined
+                    err instanceof Error ? err.message : 'Please try again.'
                   );
-                }
-              })();
+                });
             }}
             databaseLabel={`Database`}
             zoom={previewZoom}
@@ -3821,7 +5690,7 @@ const resetZoom = () => setPreviewZoom(100);
             paperHeightMm={pageMinHeightMm}
             zoom={previewZoom}
             error={previewError}
-            emptyMessage="Preparing A4 preview…"
+            emptyMessage="Preparing paper preview…"
             className="border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-transparent print:p-0"
           />
 
@@ -3836,6 +5705,7 @@ const resetZoom = () => setPreviewZoom(100);
                 width: `${pageWidthMm}mm`,
                 minHeight: `${pageMinHeightMm}mm`,
                 padding: '20mm',
+                overflow: 'hidden',
               }}
               className="sk-document-paper mx-auto bg-white text-slate-900 shadow-lg ring-1 ring-slate-900/10 print:hidden"
             >

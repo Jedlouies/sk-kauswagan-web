@@ -68,6 +68,8 @@ interface AppHeaderActionsProps {
   profile?: ProfileLike | null;
   onSignOut: () => Promise<void> | void;
   onOpenDocumentPreview: (target: DocumentPreviewTarget) => void;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
 }
 
 function humanize(value: string): string {
@@ -367,7 +369,7 @@ function CircularProfileCropDialog({ source, onCancel, onApply }: CircularProfil
   );
 }
 
-export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPreview }: AppHeaderActionsProps) {
+export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPreview, darkMode, onToggleDarkMode }: AppHeaderActionsProps) {
   // The online-users strip is rendered by the application shell. Use delegated
   // pointer handling so it remains draggable without changing each avatar's
   // click action or requiring changes to the shell component.
@@ -451,7 +453,7 @@ export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPrevi
   }, []);
 
   const userId = user?.id || '';
-  const [isDarkMode, setIsDarkMode] = useState(() => {
+  const [localIsDarkMode, setLocalIsDarkMode] = useState(() => {
     if (typeof window === 'undefined') return false;
     try {
       const saved = window.localStorage.getItem('skdesk-theme');
@@ -460,6 +462,8 @@ export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPrevi
       return document.documentElement.classList.contains('sk-dark-mode');
     }
   });
+  const isDarkMode = darkMode ?? localIsDarkMode;
+  const toggleDarkMode = onToggleDarkMode ?? (() => setLocalIsDarkMode((current) => !current));
 
   useEffect(() => {
     const root = document.documentElement;
@@ -929,7 +933,7 @@ export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPrevi
     <div className="no-print flex shrink-0 items-center gap-2">
       <button
         type="button"
-        onClick={() => setIsDarkMode((current) => !current)}
+        onClick={toggleDarkMode}
         aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
         aria-pressed={isDarkMode}
         title={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}

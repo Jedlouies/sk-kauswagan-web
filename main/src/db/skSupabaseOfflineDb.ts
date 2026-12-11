@@ -96,8 +96,8 @@ async function persistLocalOnly<TPayload>(
   record: SkStoredRecord<TPayload>
 ): Promise<void> {
   const currentBackup = readLocalBackup();
-  const nextBackup = [
-    record,
+  const nextBackup: SkStoredRecord[] = [
+    record as SkStoredRecord,
     ...currentBackup.filter((r) => r.tempId !== record.tempId),
   ];
   writeLocalBackup(nextBackup);

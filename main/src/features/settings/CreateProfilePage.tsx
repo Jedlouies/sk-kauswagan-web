@@ -95,23 +95,23 @@ export function CreateProfilePage() {
   } | null>(null);
 
   const fetchProfiles = useCallback(async () => {
-    const { data, error } = await supabase.rpc('admin_list_official_profiles');
+    const { data, error } = await (supabase as any).rpc('admin_list_official_profiles');
 
     // The admin RPC may return an empty result when its function definition is
     // stale. Fall back to the existing profiles table so registered officials
     // remain visible in this management list.
     let rows = (data ?? []) as ProfileRow[];
     if (error || rows.length === 0) {
-      const { data: profileRows, error: profileError } = await supabase
+      const { data: profileRows, error: profileError } = await (supabase as any)
         .from('profiles')
-        .select('id, email, full_name, position, committee, is_active, created_at')
+        .select('id, full_name, position, committee, is_active, created_at')
         .order('created_at', { ascending: false });
 
       if (profileError && error) {
         setFeedback({ type: 'error', text: `Load failed: ${error.message}` });
         return;
       }
-      if (profileRows) rows = profileRows as ProfileRow[];
+      if (profileRows) rows = profileRows.map((row: Record<string, unknown>) => ({ ...row, email: null })) as ProfileRow[];
       else if (profileError) {
         setFeedback({ type: 'error', text: `Load failed: ${profileError.message}` });
         return;
@@ -196,7 +196,7 @@ export function CreateProfilePage() {
 
         // If admin typed a new password while editing, update auth.users too
         if (password.trim()) {
-          const { error: pwError } = await supabase.rpc(
+          const { error: pwError } = await (supabase as any).rpc(
             'admin_reset_user_password',
             {
               target_user_id: editingId,
@@ -219,7 +219,7 @@ export function CreateProfilePage() {
 
         const effectivePassword = password.trim() || 'user';
 
-        const { error } = await supabase.rpc(
+        const { error } = await (supabase as any).rpc(
           'admin_create_official_account',
           {
             p_email: email.trim().toLowerCase(),
@@ -263,7 +263,7 @@ export function CreateProfilePage() {
 
   const handleResetToDefaultPassword = async (profile: ProfileRow) => {
     setFeedback(null);
-    const { error } = await supabase.rpc('admin_reset_user_password', {
+    const { error } = await (supabase as any).rpc('admin_reset_user_password', {
       target_user_id: profile.id,
       new_password: 'user',
     });
@@ -286,7 +286,7 @@ export function CreateProfilePage() {
   const handleDeleteProfile = async (id: string) => {
     setFeedback(null);
 
-    const { error } = await supabase.rpc('admin_delete_user_account', {
+    const { error } = await (supabase as any).rpc('admin_delete_user_account', {
       target_user_id: id,
     });
 

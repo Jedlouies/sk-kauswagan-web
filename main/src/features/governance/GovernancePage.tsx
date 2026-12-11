@@ -3298,7 +3298,7 @@ function GovernancePageContent({
   if (showSuppliers) {
     return (
       <div className="w-full space-y-4">
-        <PageTabs
+        <PageTabs<GovernanceTabKey>
           tabs={TABS.map(({ key, label }) => ({ key, label }))}
           activeTab={null}
           onChange={(key) => { setActiveTab(key); setShowSuppliers(false); }}
@@ -3567,7 +3567,7 @@ function GovernancePageContent({
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
-          <PageTabs
+          <PageTabs<GovernanceTabKey>
             tabs={TABS.map(({ key, label }) => ({ key, label }))}
             activeTab={activeTab}
             onChange={(key) => { setActiveTab(key); setShowSuppliers(false); }}
