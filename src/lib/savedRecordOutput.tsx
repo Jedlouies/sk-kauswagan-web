@@ -165,8 +165,7 @@ export async function outputSavedRecord(options: SavedRecordOutputOptions): Prom
       root.render(
         createElement(
           SkSystemProvider,
-          { enableRealtime: false },
-          createElement(
+          { enableRealtime: false, children: createElement(
             'div',
             {
               ref: (node: HTMLDivElement | null) => { contentRoot = node; },
@@ -180,7 +179,7 @@ export async function outputSavedRecord(options: SavedRecordOutputOptions): Prom
               },
             },
             content
-          )
+          ) },
         )
       );
     });

@@ -49,7 +49,7 @@ export function generateUuid(): string {
   });
 }
 
-function readLocalBackup(): SkStoredRecord[] {
+function readLocalBackup(): SkStoredRecord<any>[] {
   try {
     const raw = window.localStorage.getItem(LOCAL_BACKUP_KEY);
     if (!raw) return [];
@@ -60,7 +60,7 @@ function readLocalBackup(): SkStoredRecord[] {
   }
 }
 
-function writeLocalBackup(records: SkStoredRecord[]): void {
+function writeLocalBackup(records: SkStoredRecord<any>[]): void {
   try {
     window.localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(records));
   } catch {
