@@ -163,10 +163,9 @@ export async function outputSavedRecord(options: SavedRecordOutputOptions): Prom
   try {
     flushSync(() => {
       root.render(
-        createElement(
-          SkSystemProvider,
-          { enableRealtime: false },
-          createElement(
+        createElement(SkSystemProvider, {
+          enableRealtime: false,
+          children: createElement(
             'div',
             {
               ref: (node: HTMLDivElement | null) => { contentRoot = node; },
@@ -180,8 +179,8 @@ export async function outputSavedRecord(options: SavedRecordOutputOptions): Prom
               },
             },
             content
-          )
-        )
+          ),
+        })
       );
     });
 
