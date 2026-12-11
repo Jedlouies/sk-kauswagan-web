@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Info, RefreshCw, Users } from 'lucide-react';
+import { Info, RefreshCw, Search, Users } from 'lucide-react';
 import {
   useSkSystem,
   type BarangayCouncilInfo,
@@ -45,19 +45,30 @@ export function SkSettingsPage() {
     committeeAssignmentsStatus,
   } = useSkSystem();
   const [isReferenceEditing, setIsReferenceEditing] = useState(true);
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const searchTerm = settingsSearch.trim().toLowerCase();
 
   const bacMembers = committee.bacMembers.filter((member) => member.trim());
+  const officialsSearchableText = [committee.approvedBy, committee.bacChair, committee.bacViceChair, committee.skSecretary, committee.bacSecretariat, committee.skTreasurer, committee.inspectionOfficer, committee.budgetOfficer, ...committee.bacMembers].join(' ').toLowerCase();
+  const councilSearchableText = [barangayCouncilInfo.punongBarangay, barangayCouncilInfo.barangaySecretary, barangayCouncilInfo.barangayTreasurer, ...barangayCouncilInfo.barangayKagawads].join(' ').toLowerCase();
+  const showOfficialsSection = !searchTerm || 'sk officials bac committee assignments official directory profiles chairperson secretary treasurer inspection budget monitoring'.includes(searchTerm) || officialsSearchableText.includes(searchTerm);
+  const showCouncilSection = !searchTerm || 'council reference directory barangay punong barangay secretary treasurer kagawads'.includes(searchTerm) || councilSearchableText.includes(searchTerm);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
-        <h1 className="text-base font-bold text-slate-900">SK System Settings</h1>
-        <p className="mt-1 text-xs text-slate-500">
-          Official assignments are managed through registered active accounts in the Profiles module.
-          Names appear here automatically when the corresponding position is assigned.
-        </p>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          type="search"
+          value={settingsSearch}
+          onChange={(event) => setSettingsSearch(event.target.value)}
+          placeholder="Search settings..."
+          aria-label="Search settings"
+          className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+        />
       </div>
 
+      {showOfficialsSection && (
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
           <Users className="h-4 w-4 text-sky-700" />
@@ -116,7 +127,9 @@ export function SkSettingsPage() {
           account is created or its position changes.
         </p>
       </section>
+      )}
 
+      {showCouncilSection && (
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
@@ -193,6 +206,10 @@ export function SkSettingsPage() {
           </div>
         </div>
       </section>
+      )}
+      {searchTerm && !showOfficialsSection && !showCouncilSection && (
+        <p className="rounded-lg border border-dashed border-slate-300 bg-white p-5 text-center text-xs text-slate-500">No settings found for “{settingsSearch}”.</p>
+      )}
     </div>
   );
 }

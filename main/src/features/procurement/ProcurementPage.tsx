@@ -1906,6 +1906,7 @@ useEffect(() => {
     if (activeTab === 'abstract') {
       return {
         id: recordUuid,
+        payload: fullPayload,
         pr_number: absPrNo || null,
         title: absProposal || 'Abstract of Quotation',
         date: absDated || null,
@@ -2412,7 +2413,7 @@ useEffect(() => {
 
     if (rec.docType === 'abstract') {
       return {
-        ...base,
+        ...payloadBase,
         pr_number: p.absPrNo || null,
         title: p.absProposal || 'Abstract of Quotation',
         date: p.absDated || null,
@@ -5152,8 +5153,35 @@ useEffect(() => {
               </tbody>
             </table>
             <p className="text-[10px] pt-1">
-              WINNING BIDDER: <strong>{p?.absWinner || ''}</strong>
+              We hereby certify that at the time, place and date indicated above,
+              we opened the bids for the above listed equipment/supplies and the
+              above is the true and correct abstract thereof. We further certify
+              that the lowest price offered by the different bidders is indicated
+              by means of checks marks. The provisions of the FLAG LAW have been
+              applied.
             </p>
+            <div className="grid grid-cols-12 gap-2 pt-5 text-[9px] font-bold">
+              <div className="col-span-4 text-center">
+                <p className="inline-block border-b border-black pb-0.5 uppercase">{p?.absForwardedBy || FIXED_ABS_FORWARDED}</p>
+                <p className="pt-0.5">APPROVED FORWARDED</p>
+              </div>
+              <div className="col-span-4">
+                <p>WINNING BIDDER:</p>
+                <p className="pl-6 uppercase break-words">{p?.absWinner || ''}</p>
+              </div>
+              <div className="col-span-4 text-center">
+                <p className="inline-block border-b border-black pb-0.5 uppercase">{p?.absActionBy || FIXED_ABS_ACTION}</p>
+                <p className="pt-0.5">ACTION COMMITTEE TAKEN</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-x-3 gap-y-4 pt-6 text-center text-[8px]">
+              {[[p?.absBacChair || FIXED_ABS_BAC_CHAIR, 'SK BAC CHAIRPERSON'], [p?.absBacViceChair || FIXED_ABS_BAC_VICE_CHAIR, 'SK BAC VICE-CHAIRPERSON'], [p?.absBacSec || FIXED_ABS_BAC_SEC, 'BAC SECRETARIAT'], [p?.absMem1 || FIXED_ABS_MEM_1, 'BAC MEMBER'], [p?.absMem2 || FIXED_ABS_MEM_2, 'BAC MEMBER'], [p?.absMem3 || FIXED_ABS_MEM_3, 'BAC MEMBER'], [p?.absMem4 || FIXED_ABS_MEM_4, 'BAC MEMBER'], [p?.absMem5 || FIXED_ABS_MEM_5, 'BAC MEMBER']].map(([name, role], index) => (
+                <div key={`abs-saved-signatory-${index}`} className="min-w-0">
+                  <p className="inline-block border-b border-black pb-0.5 uppercase break-words">{name}</p>
+                  <p className="pt-0.5">{role}</p>
+                </div>
+              ))}
+            </div>
           </div>
         );
       }
@@ -5193,10 +5221,29 @@ useEffect(() => {
                     PO No.: <strong>{p?.poNumber || rec.finalId}</strong>
                   </p>
                   <p>Date: {p?.poDate || rec.dateText || ''}</p>
-                  <p>
-                    Mode of Procurement:{' '}
-                    <strong>{p?.poMode || 'Shopping'}</strong>
-                  </p>
+                  <p>Mode of Procurement:</p>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {(['Shopping', 'Negotiated', 'Over the Counter'] as const).map((mode) => (
+                      <span key={mode} className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <span className="inline-flex h-3 w-3 items-center justify-center text-[10px] font-bold">{(p?.poMode || 'Shopping') === mode ? '✓' : ''}</span>
+                        {mode}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="border-b border-black px-2 py-1.5 leading-snug">
+                <p>Gentlemen:</p>
+                <p className="pl-5">Please deliver to this office the following articles subject to the terms and conditions contained herein.</p>
+              </div>
+              <div className="grid grid-cols-12 border-b border-black px-2 py-1.5">
+                <div className="col-span-6 space-y-1">
+                  <p>Place of delivery: <span className="underline">{p?.poDeliveryPlace || ''}</span></p>
+                  <p>Date of delivery: <span className="underline">{p?.poDeliveryDate || ''}</span></p>
+                </div>
+                <div className="col-span-6 space-y-1">
+                  <p>Delivery Term: <span className="inline-block min-w-28 border-b border-black">{p?.poDeliveryTerm || ''}</span></p>
+                  <p>Payment Term: <span className="inline-block min-w-28 border-b border-black">{p?.poPaymentTerm || ''}</span></p>
                 </div>
               </div>
               <table className="w-full table-fixed border-collapse text-[10px]">
@@ -5250,6 +5297,22 @@ useEffect(() => {
                   </tr>
                 </tbody>
               </table>
+              <div className="border-b border-black px-2 py-2 leading-snug">
+                <p>In case of failure to make full delivery within the time specified above, a penalty of one-tenth (1/10) of one percent for every day of delay shall be imposed.</p>
+                <div className="pt-6 flex justify-end"><div className="w-60 text-center">
+                  <p className="text-left">Very truly yours,</p>
+                  <p className="mt-10 inline-block border-b border-black pb-0.5 uppercase">{p?.poChair || FIXED_SK_CHAIRPERSON}</p>
+                  <p>{p?.poChairRole || 'SK Chairperson'}</p>
+                </div></div>
+              </div>
+              <div className="grid grid-cols-12 text-[10px]">
+                <div className="col-span-6 border-r border-black p-2"><p>Conforme:</p><div className="mt-10 text-center">
+                  <p className="inline-block border-b border-black pb-0.5 uppercase">{p?.poConforme || ''}</p><p>(Signature over Printed Name)</p><p>Supplier</p><p className="mx-auto mt-6 w-48 border-b border-black">&nbsp;</p><p>Date</p>
+                </div></div>
+                <div className="col-span-6 p-2"><p>Existence of Availability Appropriations of</p><p className="pt-4 text-center">Date</p><div className="mt-4 text-center">
+                  <p className="inline-block border-b border-black pb-0.5 uppercase">{p?.poBudgetOfficer || FIXED_PO_BUDGET_OFFICER}</p><p>(Signature over Printed Name)</p><p>Budget Monitoring Officer</p><p className="mx-auto mt-6 w-48 border-b border-black">&nbsp;</p>
+                </div></div>
+              </div>
             </div>
           </div>
         );
@@ -5274,17 +5337,22 @@ useEffect(() => {
               </p>
             </div>
             <div className="grid grid-cols-12 border-b border-black p-2 gap-2">
-              <div className="col-span-6 space-y-1">
+              <div className="col-span-5 space-y-2">
                 <p>Supplier: {p?.iarSupplier || rec.title}</p>
                 <p>Address: {p?.iarAddress || ''}</p>
-                <p>
-                  P.O No: <strong>{p?.iarPoNo || ''}</strong>
-                </p>
+                <p>P.O No: <strong>{p?.iarPoNo || ''}</strong></p>
               </div>
-              <div className="col-span-6 space-y-1">
-                <p>Invoice No.: {p?.iarInvoiceNo || ''}</p>
-                <p>AIR No.: {p?.iarAirNo || ''}</p>
-                <p>CNTRL/RIS No.: {p?.iarRisNo || ''}</p>
+              <div className="col-span-7 space-y-2">
+                <div className="grid grid-cols-3 gap-2">
+                  <p>Invoice No.: {p?.iarInvoiceNo || ''}</p>
+                  <p>AIR No.: {p?.iarAirNo || ''}</p>
+                  <p>CNTRL/RIS No.: {p?.iarRisNo || ''}</p>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <p>Invoice Date: {p?.iarInvoiceDate || ''}</p>
+                  <p>Date: {p?.iarAirDate || ''}</p>
+                  <p>Date: {p?.iarRisDate || ''}</p>
+                </div>
               </div>
             </div>
             <table className="w-full table-fixed border-collapse text-[10px]">
@@ -5313,6 +5381,25 @@ useEffect(() => {
                 ))}
               </tbody>
             </table>
+            <div className="grid grid-cols-2 border-b border-black text-center text-[10px] font-bold">
+              <div className="border-r border-black py-1.5">INSPECTION</div>
+              <div className="py-1.5">ACCEPTANCE</div>
+            </div>
+            <div className="grid grid-cols-2 text-[10px]">
+              <div className="border-r border-black p-2.5 space-y-5">
+                <p>Date Inspected: <span className="inline-block min-w-24 border-b border-black">{p?.iarDateInspected || ''}</span></p>
+                <div className="flex items-start gap-2.5 pl-2"><span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-black text-[8px] text-white">•</span><span className="font-bold leading-snug">Inspected, verified and found Ok to quantity and specifications</span></div>
+                <div className="pt-10 text-center"><p className="inline-block border-b border-black pb-0.5 font-bold uppercase">{p?.iarTreasurer || FIXED_IAR_TREASURER}</p><p>SK Treasurer</p></div>
+              </div>
+              <div className="p-2.5 space-y-5">
+                <p>Date Received: <span className="inline-block min-w-24 border-b border-black">{p?.iarDateReceived || ''}</span></p>
+                <div className="space-y-1.5 pl-4 font-bold">
+                  <p className="flex items-center gap-2"><span>{p?.iarStatus === 'Complete' ? '•' : '◦'}</span>Complete</p>
+                  <p className="flex items-center gap-2"><span>{p?.iarStatus === 'Partial' ? '•' : '◦'}</span>Partial</p>
+                </div>
+                <div className="pt-10 text-center"><p className="inline-block border-b border-black pb-0.5 font-bold uppercase">{p?.iarInspector || FIXED_IAR_INSPECTOR}</p><p>Inspection Officer</p></div>
+              </div>
+            </div>
           </div>
         </div>
       );
