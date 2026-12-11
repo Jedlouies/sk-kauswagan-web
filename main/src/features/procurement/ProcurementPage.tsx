@@ -4800,7 +4800,7 @@ useEffect(() => {
     const p = rec.payload;
     const docType = p?.activeTab || rec.docType;
     const recPaperSize: PaperSizeKey = p?.paperSize || 'a4';
-    const recOrientation: PaperOrientation = p?.orientation || 'portrait';
+    const recOrientation: PaperOrientation = docType === 'abstract' ? 'landscape' : p?.orientation || 'portrait';
     const spec = PAPER_DIMENSIONS[recPaperSize];
     const widthMm =
       recOrientation === 'portrait' ? spec.widthMm : spec.heightMm;
