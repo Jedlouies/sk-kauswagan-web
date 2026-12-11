@@ -3,7 +3,6 @@ import DatabaseRecordEditDialog from '../../components/ui/DatabaseRecordEditDial
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
-  Archive,
   Database,
   Save,
   Eye,

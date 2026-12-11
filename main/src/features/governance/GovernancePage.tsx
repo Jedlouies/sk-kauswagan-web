@@ -26,6 +26,7 @@ import { GeneratedNumberField } from '../../components/ui/GeneratedNumberField';
 import { SignatoryNameInput, StandardFormContainer, StandardPickerInput } from '../../components/ui/FormControls';
 import { StandardDocumentToolbar } from '../../components/ui/StandardDocumentToolbar';
 import { SkBannerHeader } from '../../components/ui/SkBannerHeader';
+import { inlineStylesIntoClone } from '../../lib/captureStyles';
 import { SaveConfirmModal } from '../../components/ui/SaveConfirmModal';
 import {
   StatusDialog,
@@ -1937,6 +1938,7 @@ function GovernancePageContent({
               useCORS: true,
               backgroundColor: "#ffffff",
               logging: false,
+              onclone: inlineStylesIntoClone,
             });
             pageBreakHints = collectDocumentPageBreakHints(captureClone, canvas, pageWidthMm, pageMinHeightMm, 12);
           } finally {

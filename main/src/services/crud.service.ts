@@ -48,7 +48,7 @@ export function createTableService<T extends TableName>(table: T) {
         .order(orderBy, { ascending });
 
       if (error) throw new Error(formatSupabaseError(error.message));
-      return (data ?? []) as unknown as Row[];
+      return (data ?? []) as Row[];
     },
 
     async create(payload: Insert): Promise<Row> {
@@ -61,7 +61,7 @@ export function createTableService<T extends TableName>(table: T) {
         .single();
 
       if (error) throw new Error(formatSupabaseError(error.message));
-      return data as unknown as Row;
+      return data as Row;
     },
 
     async update(id: string, payload: Update): Promise<Row> {
@@ -75,7 +75,7 @@ export function createTableService<T extends TableName>(table: T) {
         .single();
 
       if (error) throw new Error(formatSupabaseError(error.message));
-      return data as unknown as Row;
+      return data as Row;
     },
 
     async remove(id: string, options: RemoveOptions = {}): Promise<void> {

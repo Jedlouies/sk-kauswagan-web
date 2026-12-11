@@ -1,3 +1,5 @@
+import { LoaderCircle } from 'lucide-react';
+
 export function SkeletonStyles() {
   return null;
 }
@@ -217,51 +219,16 @@ function UnifiedModuleSkeleton({ title }: { title: string }) {
           </div>
 
           <div className="sk-unified-preview-viewport flex justify-center overflow-hidden rounded-xl border border-slate-300 bg-slate-200/80 p-3 sm:p-4">
-            <div className="w-full max-w-[700px] space-y-4 overflow-hidden bg-white p-5 shadow-lg sm:p-7">
-              <div className="flex items-center justify-center gap-3 border-b border-slate-200 pb-4">
-                <ShimmerBlock className="h-11 w-11 shrink-0 rounded-full" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <ShimmerBlock className="mx-auto h-3 w-4/5" />
-                  <ShimmerBlock className="mx-auto h-3 w-3/5" />
-                  <ShimmerBlock className="mx-auto h-2.5 w-2/5" />
-                </div>
-                <ShimmerBlock className="h-11 w-11 shrink-0 rounded-full" />
-              </div>
-              <ShimmerBlock className="mx-auto h-4 w-2/3" />
-              <div className="grid grid-cols-3 gap-2">
-                {Array.from({ length: 3 }).map((_, index) => (
-                  <ShimmerBlock key={index} className="h-7 rounded-sm" />
-                ))}
-              </div>
-              <div className="space-y-1 rounded-md border border-slate-200 p-2">
-                <div className="grid grid-cols-4 gap-1">
-                  {Array.from({ length: 4 }).map((_, index) => (
-                    <ShimmerBlock key={index} className="h-6 rounded-sm" />
-                  ))}
-                </div>
-                {Array.from({ length: 8 }).map((_, row) => (
-                  <div key={row} className="grid grid-cols-4 gap-1">
-                    <ShimmerBlock className="h-7 rounded-sm" />
-                    <ShimmerBlock className="h-7 rounded-sm" />
-                    <ShimmerBlock className="h-7 rounded-sm" />
-                    <ShimmerBlock className="h-7 rounded-sm" />
-                  </div>
-                ))}
-              </div>
-              <div className="ml-auto w-2/5 space-y-2 pt-5">
-                <ShimmerBlock className="h-2.5 w-full" />
-                <ShimmerBlock className="h-2.5 w-3/4" />
-              </div>
-              <div className="grid grid-cols-2 gap-8 pt-6">
-                <div className="space-y-3">
-                  <ShimmerBlock className="h-2.5 w-full" />
-                  <ShimmerBlock className="h-2.5 w-3/4" />
-                </div>
-                <div className="space-y-3">
-                  <ShimmerBlock className="h-2.5 w-full" />
-                  <ShimmerBlock className="h-2.5 w-3/4" />
-                </div>
-              </div>
+            <div
+              className="flex w-full max-w-[700px] items-center justify-center bg-white text-xs font-medium text-slate-500 shadow-lg"
+              style={{ aspectRatio: '210 / 297' }}
+              role="status"
+              aria-label="Loading document preview"
+            >
+              <span className="flex items-center gap-2">
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Loading document preview…
+              </span>
             </div>
           </div>
         </div>

@@ -19,9 +19,6 @@ export interface DocumentPreviewTarget {
   action?: 'INSERT' | 'UPDATE' | 'DELETE';
   /** Audit log metadata of the opened entry; used to highlight edited values. */
   metadata?: Record<string, unknown> | null;
-  actorName?: string | null;
-  actorPosition?: string | null;
-  activityAt?: string | null;
 }
 
 interface DocumentRecordPreviewDialogProps {

@@ -198,30 +198,26 @@ const PAPER_DIMENSIONS: Record<
   legal: { label: 'Long / Legal (8.5 × 14 in)', widthMm: 215.9, heightMm: 355.6 },
 };
 
-const TABS: { key: CashBankTabKey; label: string; description: string; tableName: SavedTableName }[] = [
+const TABS: { key: CashBankTabKey; label: string; description: string }[] = [
   {
     key: 'rcrd',
     label: 'RCRD',
     description: 'Register of Cash Receipts, Deposits and Other Related Financial Transactions',
-    tableName: 'cash_registers',
   },
   {
     key: 'rcb',
     label: 'RCB',
     description: 'Register of Cash in Bank and Other Related Financial Transactions',
-    tableName: 'cash_registers',
   },
   {
     key: 'checks',
     label: 'Check Logbook',
     description: 'Logbook of checks issued and cancelled',
-    tableName: 'check_logbook_entries',
   },
   {
     key: 'recon',
     label: 'Bank Reconciliation',
     description: 'Monthly bank statement versus book balance reconciliation',
-    tableName: 'bank_reconciliation_statements',
   },
 ];
 
@@ -999,10 +995,6 @@ function CashBankPageContent({
     const snapshot: CashBankSnapshot = {
       tab: activeTab,
       id: record.id,
-      paperSize: (raw.paper_size as PaperSizeKey) || paperSize,
-      orientation: (raw.orientation as PaperOrientation) || orientation,
-      rcrdSheetNumber: String(raw.rcrd_sheet_number || raw.sheet_number || record.finalId),
-      rcbSheetNumber: String(raw.rcb_sheet_number || raw.sheet_number || record.finalId),
       common: {
         barangay: String(raw.barangay || 'Kauswagan'),
         city: String(raw.city || 'Cagayan de Oro City'),
@@ -1747,7 +1739,7 @@ function CashBankPageContent({
                       return (
                         <label key={column.key} className="block min-w-0 text-xs font-medium text-slate-700">
                           <span className="block truncate" title={fieldLabel}>{fieldLabel}</span>
-                          <NumericDraftInput aria-label={`Row ${index + 1} ${column.label}`} title={column.label} placeholder="0.00" step="0.01" value={toNumber(row[column.key])} onValueChange={(value) => updateRcrd(row.id, column.key, value)} className="mt-1 w-full min-w-0 text-right text-xs tabular-nums" />
+                          <NumericDraftInput aria-label={`Row ${index + 1} ${column.label}`} title={column.label} placeholder="0.00" step="0.01" value={row[column.key]} onValueChange={(value) => updateRcrd(row.id, column.key, value)} className="mt-1 w-full min-w-0 text-right text-xs tabular-nums" />
                         </label>
                       );
                     })}
@@ -1770,7 +1762,7 @@ function CashBankPageContent({
                     {RCB_COLUMNS.filter((column) => ['deposit', 'withdrawal'].includes(column.key)).map((column) => (
                       <label key={column.key} className="block min-w-0 text-xs font-medium text-slate-700">
                         <span>{column.label}</span>
-                        <NumericDraftInput aria-label={`Row ${index + 1} ${column.label}`} title={column.label} placeholder="0.00" step="0.01" value={toNumber(row[column.key])} onValueChange={(value) => updateRcb(row.id, column.key, value)} className="mt-1 w-full min-w-0 text-right text-xs tabular-nums" />
+                        <NumericDraftInput aria-label={`Row ${index + 1} ${column.label}`} title={column.label} placeholder="0.00" step="0.01" value={row[column.key]} onValueChange={(value) => updateRcb(row.id, column.key, value)} className="mt-1 w-full min-w-0 text-right text-xs tabular-nums" />
                       </label>
                     ))}
                   </div>
@@ -1784,7 +1776,7 @@ function CashBankPageContent({
                       return (
                         <label key={column.key} className="block min-w-0 text-xs font-medium text-slate-700">
                           <span className="block truncate" title={fieldLabel}>{fieldLabel}</span>
-                          <NumericDraftInput aria-label={`Row ${index + 1} ${column.label}`} title={column.label} placeholder="0.00" step="0.01" value={toNumber(row[column.key])} onValueChange={(value) => updateRcb(row.id, column.key, value)} className="mt-1 w-full min-w-0 text-right text-xs tabular-nums" />
+                          <NumericDraftInput aria-label={`Row ${index + 1} ${column.label}`} title={column.label} placeholder="0.00" step="0.01" value={row[column.key]} onValueChange={(value) => updateRcb(row.id, column.key, value)} className="mt-1 w-full min-w-0 text-right text-xs tabular-nums" />
                         </label>
                       );
                     })}

@@ -169,15 +169,6 @@ export function StandardPreviewPages({
             ) : (
               <div className="flex w-full flex-col items-center gap-4" role="status" aria-label="Preparing document preview">
                 <span className="flex items-center gap-2 font-medium text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" />{emptyMessage}</span>
-                <div className="w-full space-y-4 px-[8%] opacity-70">
-                  <div className="flex items-center justify-center gap-3 border-b border-slate-200 pb-4">
-                    <div className="skdesk-skeleton h-10 w-10 rounded-full" />
-                    <div className="w-2/3 space-y-2"><div className="skdesk-skeleton h-3 w-full" /><div className="skdesk-skeleton mx-auto h-3 w-3/4" /></div>
-                    <div className="skdesk-skeleton h-10 w-10 rounded-full" />
-                  </div>
-                  <div className="skdesk-skeleton mx-auto h-4 w-3/4" />
-                  <div className="space-y-2">{Array.from({ length: 8 }).map((_, row) => <div key={row} className="skdesk-skeleton h-5 w-full rounded-sm" />)}</div>
-                </div>
               </div>
             )}
           </div>

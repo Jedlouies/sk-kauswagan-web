@@ -807,6 +807,8 @@ export function App() {
                 profile={profile as any}
                 onSignOut={signOut}
                 onOpenDocumentPreview={setDocumentPreviewTarget}
+                darkMode={isDarkMode}
+                onToggleDarkMode={toggleDarkMode}
               />
             </div>
           </header>

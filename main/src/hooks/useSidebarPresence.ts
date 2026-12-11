@@ -81,16 +81,7 @@ export function useSidebarPresence(
         .select('id, full_name, position, committee, avatar_url, last_seen_at')
         .eq('is_active', true);
 
-      const rosterData = (data ?? []) as Array<{
-        id: string;
-        full_name?: string | null;
-        position?: string | null;
-        committee?: string | null;
-        avatar_url?: string | null;
-        last_seen_at?: string | null;
-      }>;
-
-      let rosterRows: SidebarProfile[] = rosterData.map((entry) => ({
+      let rosterRows: SidebarProfile[] = (data ?? []).map((entry) => ({
         id: entry.id,
         full_name: entry.full_name ?? '',
         position: entry.position ?? '',
