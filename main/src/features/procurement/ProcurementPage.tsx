@@ -1906,6 +1906,7 @@ useEffect(() => {
     if (activeTab === 'abstract') {
       return {
         id: recordUuid,
+        payload: fullPayload,
         pr_number: absPrNo || null,
         title: absProposal || 'Abstract of Quotation',
         date: absDated || null,
