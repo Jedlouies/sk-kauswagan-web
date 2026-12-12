@@ -1283,7 +1283,6 @@ export function InventoryPage({ dashboardPreviewRecordId, dashboardPreviewTableN
   }
 
   const filteredRecords = records.filter((row) => !row.isArchived && `${row.title} ${row.reference} ${row.id}`.toLowerCase().includes(search.toLowerCase()));
-  const paperTitle = activeTab === 'reports' ? 'INVENTORY REPORT' : activeTab === 'stock-cards' ? 'STOCK CARD' : 'PROPERTY AND EQUIPMENT CARD';
 
   return (
     <div className="space-y-4">
@@ -1378,7 +1377,6 @@ export function InventoryPage({ dashboardPreviewRecordId, dashboardPreviewTableN
               </div>
             </div>
           </StandardDocumentPreview>
-          <div className="inventory-no-print flex items-center justify-between text-[10px] text-slate-500"><span>{paperTitle}</span><span>Reference: <strong className="font-mono text-slate-800">{getReference()}</strong></span></div>
         </section>
       </div>
 

@@ -903,7 +903,7 @@ const resetZoom = () => setPreviewZoom(100);
   }, []);
 
   const loadDisbursementRecordsFromSupabase = useCallback(
-    async (silentIfOffline = false): Promise<DisbursementDbRecord[]> => {
+    async (silentIfOffline = false, onlyActiveTab = false): Promise<DisbursementDbRecord[]> => {
       if (isOfflineNow()) {
         if (!silentIfOffline) {
           showNoInternetDialog();
@@ -915,7 +915,7 @@ const resetZoom = () => setPreviewZoom(100);
 
       const tabResults = await Promise.all(
         TABS
-          .filter((tab) => !dashboardPreviewTableName || tab.tableName === dashboardPreviewTableName)
+          .filter((tab) => (!dashboardPreviewTableName || tab.tableName === dashboardPreviewTableName) && (!onlyActiveTab || Boolean(dashboardPreviewRecordId) || tab.key === activeTab))
           .map(async (tab) => {
             const recordQuery = supabase.from(tab.tableName as never).select('*').order('created_at', { ascending: false });
             const result = dashboardPreviewRecordId
@@ -1140,7 +1140,7 @@ const resetZoom = () => setPreviewZoom(100);
       hydrateNumbersFromDbRows(collected);
       return collected;
     },
-    [hydrateNumbersFromDbRows, showNoInternetDialog, dashboardPreviewRecordId, dashboardPreviewTableName]
+    [hydrateNumbersFromDbRows, showNoInternetDialog, dashboardPreviewRecordId, dashboardPreviewTableName, activeTab]
   );
 
   useEffect(() => {
@@ -1199,7 +1199,7 @@ const resetZoom = () => setPreviewZoom(100);
         if (!connected) {
           await ensureSupabaseConnected(setIsConnectingSupabase);
         }
-        await loadDisbursementRecordsFromSupabase(true);
+        await loadDisbursementRecordsFromSupabase(true, true);
       } catch {
         // Ignore offline errors
       }
@@ -1389,6 +1389,7 @@ const resetZoom = () => setPreviewZoom(100);
     });
     source.addEventListener('input', renderPreview, true);
     source.addEventListener('change', renderPreview, true);
+    window.addEventListener('skdesk:refresh-document-preview', renderPreview);
     renderPreview();
 
     return () => {
@@ -1397,6 +1398,7 @@ const resetZoom = () => setPreviewZoom(100);
       observer.disconnect();
       source.removeEventListener('input', renderPreview, true);
       source.removeEventListener('change', renderPreview, true);
+      window.removeEventListener('skdesk:refresh-document-preview', renderPreview);
     };
   }, [pageWidthMm, pageMinHeightMm, activeTab]);
 
@@ -3652,7 +3654,7 @@ const resetZoom = () => setPreviewZoom(100);
                 </button>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 sm:p-4">
+            <div className="min-h-0 flex-1 overflow-auto bg-transparent p-0">
               {renderRecordDocumentPreview(viewingRecord, {
                 zoom: viewingPreviewZoom,
                 page: viewingPreviewPage,
@@ -3820,7 +3822,7 @@ const resetZoom = () => setPreviewZoom(100);
             zoom={previewZoom}
             error={previewError}
             emptyMessage="Preparing A4 preview…"
-            className="border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-transparent print:p-0"
+            className="border-0 bg-transparent p-0 print:border-0 print:bg-transparent print:p-0"
           />
 
           <div

@@ -1795,9 +1795,11 @@ useEffect(() => {
 
     // A short debounce keeps typing responsive; serialization prevents render pileups.
     timer = window.setTimeout(() => void renderPages(), 100);
+    window.addEventListener('skdesk:refresh-document-preview', renderPages);
 
     return () => {
       disposed = true;
+      window.removeEventListener('skdesk:refresh-document-preview', renderPages);
       if (timer) window.clearTimeout(timer);
     };
   }, [pageWidthMm, pageMinHeightMm, buildCurrentPayload]);
@@ -5838,7 +5840,7 @@ useEffect(() => {
             zoom={previewZoom}
             error={previewError}
             emptyMessage="Preparing paper preview…"
-            className="border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-transparent print:p-0"
+            className="border-0 bg-transparent p-0 print:border-0 print:bg-transparent print:p-0"
           />
 
           <div

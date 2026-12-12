@@ -566,6 +566,7 @@ function BudgetPageContent({
   const [previewZoom, setPreviewZoom] = useState<number>(100);
   const [previewPageImages, setPreviewPageImages] = useState<string[]>([]);
   const [previewPageIndex, setPreviewPageIndex] = useState(0);
+  const [previewManualRefreshKey, setPreviewManualRefreshKey] = useState(0);
   const budgetPreviewViewportRef = useRef<HTMLDivElement | null>(null);
   const [budgetPreviewViewportWidth, setBudgetPreviewViewportWidth] = useState(0);
 
@@ -3897,6 +3898,7 @@ const handleDownloadPdf = async () => {
           />
 
           <div className="flex items-center justify-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <button type="button" onClick={() => setPreviewManualRefreshKey((value) => value + 1)} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700" aria-label="Refresh document preview" title="Refresh document preview">↻ Refresh</button>
             <button
               type="button"
               onClick={() => setPreviewPageIndex((current) => Math.max(0, current - 1))}
@@ -3918,7 +3920,7 @@ const handleDownloadPdf = async () => {
             </button>
           </div>
 
-          <div ref={budgetPreviewViewportRef} className="min-w-0 overflow-auto rounded-lg border border-slate-300/80 bg-slate-200/80 p-4">
+          <div ref={budgetPreviewViewportRef} className="min-w-0 overflow-auto rounded-none border-0 bg-transparent p-0">
             {previewPageImages.length > 0 ? (
               <div
                 className="mx-auto origin-top"
@@ -3972,7 +3974,7 @@ const handleDownloadPdf = async () => {
               paperHeightMm={pageMinHeightMm}
               marginMm={12}
               zoom={100}
-              refreshKey={JSON.stringify(buildCurrentDraftSnapshot())}
+              refreshKey={`${previewManualRefreshKey}:${JSON.stringify(buildCurrentDraftSnapshot())}`}
               onPagesChange={handlePreviewPagesChange}
             >
               <div className={`sk-document-paper w-full min-w-0 bg-white text-slate-900 ${orientation === 'landscape' ? 'sk-landscape-paper' : ''} ${activeTab === 'registries' && orientation === 'landscape' ? 'sk-registry-paper' : ''}`}>

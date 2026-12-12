@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { useDragToPan } from '../../hooks/useDragToPan';
 import { useWheelScrollOutsidePreview } from '../../hooks/useWheelScrollOutsidePreview';
 
@@ -98,9 +98,13 @@ export function StandardPreviewPages({
           word-break: break-word;
         }
       `}</style>
-      {pages.length > 0 && (
+      <div className="sk-preview-pagination sticky top-2 z-30 mx-auto mb-3 flex w-fit items-center justify-center gap-2 print:hidden" aria-label="Document preview controls">
+        <button type="button" onClick={() => window.dispatchEvent(new Event('skdesk:refresh-document-preview'))} className="sk-preview-pagination-button inline-flex items-center gap-1 text-xs font-medium" aria-label="Refresh document preview" title="Refresh document preview">
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh
+        </button>
+        {pages.length > 0 && <>
         <div
-          className="sk-preview-pagination sticky top-2 z-30 mx-auto mb-3 flex w-fit items-center justify-center gap-2 print:hidden"
+          className="flex items-center justify-center gap-2"
           aria-label="Document preview page controls"
           onKeyDown={(event) => {
             if (event.key === 'ArrowLeft') {
@@ -116,7 +120,8 @@ export function StandardPreviewPages({
           <span className="sk-preview-pagination-label min-w-[90px] text-center text-xs font-medium">Page {safeActivePage + 1} of {pages.length}</span>
           <button type="button" aria-label="Next page" onClick={() => setActivePage((page) => Math.min(Math.max(0, pages.length - 1), page + 1))} disabled={safeActivePage >= pages.length - 1} className="sk-preview-pagination-button text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40">Next &gt;</button>
         </div>
-      )}
+        </>}
+      </div>
       <div
         ref={previewViewportRef}
         {...(isZoomedIn ? panHandlers : {})}

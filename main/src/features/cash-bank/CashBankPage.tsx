@@ -548,7 +548,8 @@ function CashBankPageContent({
       }
     };
     timer = window.setTimeout(() => void renderPages(), 220);
-    return () => { disposed = true; if (timer) window.clearTimeout(timer); };
+    window.addEventListener('skdesk:refresh-document-preview', renderPages);
+    return () => { disposed = true; window.removeEventListener('skdesk:refresh-document-preview', renderPages); if (timer) window.clearTimeout(timer); };
   }, [currentSnapshot, pageWidthMm, pageHeightMm, activeTab]);
 
   const autosaveKey = user?.id ? `sk_cash_bank_autosave_v1_${user.id}` : '';
@@ -1869,7 +1870,7 @@ function CashBankPageContent({
             zoom={previewZoom}
             resetKey={`${activeTab}:${currentId}`}
             emptyMessage={isPreviewRendering ? 'Preparing document pages…' : 'Preview could not be rendered'}
-            className="cashbank-preview-shell border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-white print:p-0"
+            className="cashbank-preview-shell border-0 bg-transparent p-0 print:border-0 print:bg-transparent print:p-0"
           />
           <div aria-hidden="true" className="pointer-events-none" style={{ position: 'absolute', left: '-100000px', top: 0 }}>
             <div
@@ -1973,7 +1974,7 @@ function CashBankPageContent({
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 sm:p-4">
+            <div className="min-h-0 flex-1 overflow-auto bg-transparent p-0">
               {(() => {
                 const savedSnapshot = makeSnapshotFromSaved(viewingRecord);
                 const savedLandscape = savedSnapshot.tab !== 'recon';
