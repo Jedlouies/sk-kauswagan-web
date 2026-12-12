@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { useDragToPan } from '../../hooks/useDragToPan';
 import { useWheelScrollOutsidePreview } from '../../hooks/useWheelScrollOutsidePreview';
 import { inlineStylesIntoClone } from '../../lib/captureStyles';
@@ -586,6 +586,7 @@ export function StandardDocumentPreview({
     onZoomChange?.(bounded);
   };
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [manualRefreshKey, setManualRefreshKey] = useState(0);
   const { panHandlers, isDragging } = useDragToPan();
   const previewViewportRef = useWheelScrollOutsidePreview(zoom > 100);
 
@@ -697,32 +698,11 @@ export function StandardDocumentPreview({
               })
             );
 
-            // Wait for table cells, wrapping, and font metrics to settle before
-            // measuring the page. A pair of animation frames is not sufficient
-            // when table rows expand after content has been laid out.
-            const waitForLayoutFrame = () => new Promise<void>((resolve) => {
-              window.requestAnimationFrame(() => resolve());
+            await new Promise<void>((resolve) => {
+              window.requestAnimationFrame(() =>
+                window.requestAnimationFrame(() => resolve())
+              );
             });
-            const measureLayout = () => {
-              const root = clone.getBoundingClientRect();
-              const tables = Array.from(clone.querySelectorAll('table')).map((table) => {
-                const tableRect = table.getBoundingClientRect();
-                return `${tableRect.width.toFixed(2)}:${tableRect.height.toFixed(2)}:${table.rows.length}`;
-              });
-              return `${root.width.toFixed(2)}:${root.height.toFixed(2)}:${clone.scrollHeight}|${tables.join('|')}`;
-            };
-            let previousLayout = '';
-            let stableFrames = 0;
-            for (let frame = 0; frame < 12 && stableFrames < 3; frame += 1) {
-              await waitForLayoutFrame();
-              const currentLayout = measureLayout();
-              if (currentLayout === previousLayout) stableFrames += 1;
-              else stableFrames = 0;
-              previousLayout = currentLayout;
-            }
-            if (stableFrames < 3) {
-              throw new Error('The document tables are still changing size. Please wait and try again.');
-            }
 
             // Inventory Reports and Property & Equipment Cards are fixed-form
             // documents. Fit their marked content into the available sheet
@@ -822,7 +802,7 @@ export function StandardDocumentPreview({
       disposed = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [paperWidthMm, paperHeightMm, marginMm, refreshKey, onPagesChange, fixedPage, renderScale, changedHighlightValues]);
+  }, [paperWidthMm, paperHeightMm, marginMm, refreshKey, manualRefreshKey, onPagesChange, fixedPage, renderScale, changedHighlightValues]);
 
   const safeActivePage = pages.length
     ? Math.min(Math.max(0, activePage), pages.length - 1)
@@ -850,6 +830,16 @@ export function StandardDocumentPreview({
           }
         }}
       >
+        <button
+          type="button"
+          onClick={() => setManualRefreshKey((value) => value + 1)}
+          className="sk-preview-pagination-button inline-flex items-center gap-1 text-xs font-medium"
+          aria-label="Refresh document preview"
+          title="Refresh document preview"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Refresh
+        </button>
         <button
           type="button"
           onClick={() => setActivePage((page) => Math.max(0, page - 1))}
@@ -911,7 +901,7 @@ export function StandardDocumentPreview({
             setActivePage((page) => Math.min(Math.max(0, pages.length - 1), page + 1));
           }
         }}
-        className={`sk-unified-preview-viewport w-full min-w-0 overflow-auto rounded-lg bg-slate-200/80 p-4 ${zoom > 100 ? `${isDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}` : ''} print:overflow-visible`}
+        className={`sk-unified-preview-viewport w-full min-w-0 overflow-auto rounded-none border-0 bg-transparent p-0 shadow-none ${zoom > 100 ? `${isDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}` : ''} print:overflow-visible`}
         style={{ touchAction: zoom > 100 ? 'none' : 'auto' }}
         aria-busy={pages.length === 0 && !previewError}
       >

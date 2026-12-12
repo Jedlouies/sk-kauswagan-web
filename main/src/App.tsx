@@ -15,6 +15,8 @@ import {
   UserPlus,
   ChevronLeft,
   ChevronRight,
+  MoreHorizontal,
+  X,
 } from 'lucide-react';
 import { useAuth } from './hooks/useAuth';
 import { SkSystemProvider } from './hooks/useSkSystem';
@@ -376,6 +378,7 @@ export function App() {
   }, []);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [isModuleTransitionLoading, setIsModuleTransitionLoading] = useState(false);
   const [documentPreviewTarget, setDocumentPreviewTarget] = useState<DocumentPreviewTarget | null>(null);
   const [changePasswordOpen, setChangePasswordOpen] = useState<boolean>(false);
@@ -719,7 +722,7 @@ export function App() {
             backgroundImage:
               'linear-gradient(180deg, #e0f2fe 0%, #ffffff 45%, #eef2ff 100%)',
           }}
-          className="no-print h-full w-72 shrink-0 border-r border-sky-200 bg-gradient-to-b from-sky-100 via-white to-indigo-100 flex flex-col overflow-hidden"
+          className="sk-desktop-sidebar no-print h-full w-72 shrink-0 border-r border-sky-200 bg-gradient-to-b from-sky-100 via-white to-indigo-100 flex flex-col overflow-hidden"
         >
           {/* Brand Header */}
           <div
@@ -814,7 +817,7 @@ export function App() {
               backgroundImage:
                 'linear-gradient(90deg, #ffffff 0%, #e0f2fe 55%, #e0e7ff 100%)',
             }}
-            className="no-print shrink-0 border-b border-sky-200 bg-gradient-to-r from-white via-sky-100 to-indigo-100 px-6 py-4"
+            className="sk-app-header no-print shrink-0 border-b border-sky-200 bg-gradient-to-r from-white via-sky-100 to-indigo-100 px-6 py-4"
           >
             <div className="flex min-w-0 items-center justify-between gap-4">
               <div className="min-w-0">
@@ -834,7 +837,7 @@ export function App() {
             </div>
           </header>
 
-          <main className="relative flex-1 p-6 print:p-0">
+          <main className="sk-main-content relative flex-1 p-6 print:p-0">
             {renderModuleContent()}
             {isModuleTransitionLoading && (
               <div className="absolute inset-0 z-40 bg-slate-50 p-6 print:hidden">
@@ -843,6 +846,72 @@ export function App() {
             )}
           </main>
         </div>
+
+        {/* Mobile navigation replaces the desktop sidebar on narrow screens. */}
+        <nav className="sk-mobile-bottom-nav no-print" aria-label="Mobile navigation">
+          {(['dashboard', 'disbursements', 'procurement'] as ModuleKey[]).map((key) => {
+            const item = visibleNavItems.find((entry) => entry.key === key);
+            if (!item) return null;
+            const Icon = item.icon;
+            const active = activeModule === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                className={active ? 'is-active' : ''}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  if (activeModule !== key) {
+                    setActiveModule(key);
+                    setIsModuleTransitionLoading(true);
+                  }
+                }}
+              >
+                <Icon aria-hidden="true" />
+                <span>{item.label === 'Disbursements' ? 'Disburse' : item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            aria-expanded={mobileMoreOpen}
+            aria-label="More sections"
+            className={mobileMoreOpen ? 'is-active' : ''}
+            onClick={() => setMobileMoreOpen((open) => !open)}
+          >
+            {mobileMoreOpen ? <X aria-hidden="true" /> : <MoreHorizontal aria-hidden="true" />}
+            <span>More</span>
+          </button>
+        </nav>
+        {mobileMoreOpen && (
+          <>
+            <button className="sk-mobile-menu-backdrop no-print" aria-label="Close menu" onClick={() => setMobileMoreOpen(false)} />
+            <div className="sk-mobile-more-menu no-print" role="menu" aria-label="More sections">
+              {visibleNavItems.filter((item) => !(['dashboard', 'disbursements', 'procurement'] as ModuleKey[]).includes(item.key)).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="menuitem"
+                    className={activeModule === item.key ? 'is-active' : ''}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      if (activeModule !== item.key) {
+                        setActiveModule(item.key);
+                        setIsModuleTransitionLoading(true);
+                      }
+                    }}
+                  >
+                    <Icon aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
       <DocumentRecordPreviewDialog
