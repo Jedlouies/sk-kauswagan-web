@@ -3918,7 +3918,7 @@ const handleDownloadPdf = async () => {
             </button>
           </div>
 
-          <div ref={budgetPreviewViewportRef} className="min-w-0 overflow-auto rounded-lg border border-slate-300/80 bg-slate-200/80 p-4">
+          <div ref={budgetPreviewViewportRef} className="min-w-0 overflow-auto">
             {previewPageImages.length > 0 ? (
               <div
                 className="mx-auto origin-top"

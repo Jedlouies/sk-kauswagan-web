@@ -5838,7 +5838,7 @@ useEffect(() => {
             zoom={previewZoom}
             error={previewError}
             emptyMessage="Preparing paper preview…"
-            className="border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-transparent print:p-0"
+            className=""
           />
 
           <div

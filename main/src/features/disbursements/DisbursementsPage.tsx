@@ -3780,7 +3780,7 @@ const resetZoom = () => setPreviewZoom(100);
             zoom={previewZoom}
             error={previewError}
             emptyMessage="Preparing A4 preview…"
-            className="border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-transparent print:p-0"
+            className=""
           />
 
           <div

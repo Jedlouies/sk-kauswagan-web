@@ -3648,7 +3648,7 @@ function GovernancePageContent({
             onZoomChange={setPreviewZoom}
           />
 
-          <div className="min-w-0 overflow-x-hidden rounded-xl border border-slate-300/80 bg-slate-200/80 p-4 print:overflow-visible print:rounded-none print:border-none print:bg-transparent print:p-0">
+          <div className="min-w-0 overflow-x-hidden print:overflow-visible">
             
 
             <div

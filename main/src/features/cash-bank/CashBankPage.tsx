@@ -1869,7 +1869,7 @@ function CashBankPageContent({
             zoom={previewZoom}
             resetKey={`${activeTab}:${currentId}`}
             emptyMessage={isPreviewRendering ? 'Preparing document pages…' : 'Preview could not be rendered'}
-            className="cashbank-preview-shell border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-white print:p-0"
+            className="cashbank-preview-shell"
           />
           <div aria-hidden="true" className="pointer-events-none" style={{ position: 'absolute', left: '-100000px', top: 0 }}>
             <div
