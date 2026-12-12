@@ -849,7 +849,7 @@ export function App() {
 
         {/* Mobile navigation replaces the desktop sidebar on narrow screens. */}
         <nav className="sk-mobile-bottom-nav no-print" aria-label="Mobile navigation">
-          {(['dashboard', 'disbursements', 'procurement'] as ModuleKey[]).map((key) => {
+          {(['dashboard', 'settings'] as ModuleKey[]).map((key) => {
             const item = visibleNavItems.find((entry) => entry.key === key);
             if (!item) return null;
             const Icon = item.icon;
@@ -888,7 +888,7 @@ export function App() {
           <>
             <button className="sk-mobile-menu-backdrop no-print" aria-label="Close menu" onClick={() => setMobileMoreOpen(false)} />
             <div className="sk-mobile-more-menu no-print" role="menu" aria-label="More sections">
-              {visibleNavItems.filter((item) => !(['dashboard', 'disbursements', 'procurement'] as ModuleKey[]).includes(item.key)).map((item) => {
+              {visibleNavItems.filter((item) => !(['dashboard', 'settings'] as ModuleKey[]).includes(item.key)).map((item) => {
                 const Icon = item.icon;
                 return (
                   <button

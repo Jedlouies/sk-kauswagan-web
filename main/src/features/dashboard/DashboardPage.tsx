@@ -145,6 +145,8 @@ function isUuidLike(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
+type DashboardQuarter = 1 | 2 | 3 | 4;
+
 interface FinancialSummary {
   totalBudget: number;
   commitments: number;
@@ -259,6 +261,9 @@ function CreatorAvatar({ name, avatarUrl }: { name: string; avatarUrl: string | 
 
 export function DashboardPage() {
   const [logs, setLogs] = useState<ActionLogEntry[]>([]);
+  const initialFinancialDate = new Date();
+  const [financialYear, setFinancialYear] = useState(initialFinancialDate.getFullYear());
+  const [financialQuarter, setFinancialQuarter] = useState<DashboardQuarter>((Math.floor(initialFinancialDate.getMonth() / 3) + 1) as DashboardQuarter);
   const [financialSummary, setFinancialSummary] = useState<FinancialSummary>(EMPTY_FINANCIAL_SUMMARY);
   const [isFinancialLoading, setIsFinancialLoading] = useState(true);
   const [financeMessage, setFinanceMessage] = useState<string | null>(null);
@@ -276,12 +281,21 @@ export function DashboardPage() {
     setIsFinancialLoading(true);
     try {
       const db = supabase as any;
+      const firstMonth = (financialQuarter - 1) * 3 + 1;
+      const lastMonth = firstMonth + 2;
+      const quarterStart = `${financialYear}-${String(firstMonth).padStart(2, '0')}-01`;
+      const quarterEnd = `${financialYear}-${String(lastMonth).padStart(2, '0')}-${String(new Date(financialYear, lastMonth, 0).getDate()).padStart(2, '0')}`;
       const [budgetResult, cashResult] = await Promise.all([
         db.from('budget_registries')
-          .select('total_budget, total_commitments, total_payments, balance_available_budget')
+          .select('total_budget, total_commitments, total_payments, balance_available_budget, prepared_date')
+          .gte('prepared_date', quarterStart)
+          .lte('prepared_date', quarterEnd)
           .order('updated_at', { ascending: false }),
         db.from('cash_registers')
-          .select('register_type, totals_carried_forward, updated_at, created_at')
+          .select('register_type, totals_carried_forward, prepared_date, updated_at, created_at')
+          .gte('prepared_date', quarterStart)
+          .lte('prepared_date', quarterEnd)
+          .order('prepared_date', { ascending: false })
           .order('updated_at', { ascending: false }),
       ]);
       if (budgetResult.error) throw budgetResult.error;
@@ -325,7 +339,7 @@ export function DashboardPage() {
     } finally {
       setIsFinancialLoading(false);
     }
-  }, []);
+  }, [financialYear, financialQuarter]);
 
   const loadActionLogs = useCallback(async (showRefreshState = false) => {
     if (showRefreshState) setIsRefreshing(true);
@@ -475,7 +489,6 @@ export function DashboardPage() {
 
       setLogs(entries);
       setLastUpdated(new Date().toLocaleTimeString());
-      void loadFinancialSummary();
     } catch (error) {
       console.error('Unable to load dashboard audit log:', error);
       setErrorMessage(
@@ -487,6 +500,28 @@ export function DashboardPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const syncFinancialYear = () => {
+      const now = new Date();
+      if (now.getFullYear() !== financialYear) {
+        setFinancialYear(now.getFullYear());
+        setFinancialQuarter(1);
+      }
+    };
+    const yearCheck = window.setInterval(syncFinancialYear, 60_000);
+    window.addEventListener('focus', syncFinancialYear);
+    document.addEventListener('visibilitychange', syncFinancialYear);
+    return () => {
+      window.clearInterval(yearCheck);
+      window.removeEventListener('focus', syncFinancialYear);
+      document.removeEventListener('visibilitychange', syncFinancialYear);
+    };
+  }, [financialYear]);
+
+  useEffect(() => {
+    void loadFinancialSummary();
   }, [loadFinancialSummary]);
 
   useEffect(() => {
@@ -579,7 +614,32 @@ export function DashboardPage() {
             <h3 className="text-sm font-semibold text-slate-900">Financial Overview</h3>
             <p className="mt-0.5 text-[11px] text-slate-500">Calculated from saved Budget Registries and the latest Cash & Bank register balances.</p>
           </div>
-          <span className="text-[10px] text-slate-400">{isFinancialLoading ? 'Updating…' : 'Live totals'}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-[11px] font-medium text-slate-600" htmlFor="dashboard-financial-quarter">Quarter</label>
+            <select
+              id="dashboard-financial-quarter"
+              value={financialQuarter}
+              onChange={(event) => setFinancialQuarter(Number(event.target.value) as DashboardQuarter)}
+              className="min-h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800"
+            >
+              <option value={1}>Q1 · January–March</option>
+              <option value={2}>Q2 · April–June</option>
+              <option value={3}>Q3 · July–September</option>
+              <option value={4}>Q4 · October–December</option>
+            </select>
+            <label className="sr-only" htmlFor="dashboard-financial-year">Year</label>
+            <select
+              id="dashboard-financial-year"
+              value={financialYear}
+              onChange={(event) => { setFinancialYear(Number(event.target.value)); setFinancialQuarter(1); }}
+              className="min-h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800"
+            >
+              {Array.from({ length: 7 }, (_, index) => new Date().getFullYear() - 5 + index).map((year) => (
+                <option key={year} value={year}>{year}</option>
+              ))}
+            </select>
+            <span className="text-[10px] text-slate-400">{isFinancialLoading ? 'Updating…' : `Q${financialQuarter} ${financialYear} totals`}</span>
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {[
