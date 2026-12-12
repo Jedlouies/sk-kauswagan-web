@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   MoreHorizontal,
+  UserRound,
   X,
 } from 'lucide-react';
 import { useAuth } from './hooks/useAuth';
@@ -379,6 +380,7 @@ export function App() {
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobileProfileRequest, setMobileProfileRequest] = useState(0);
   const [isModuleTransitionLoading, setIsModuleTransitionLoading] = useState(false);
   const [documentPreviewTarget, setDocumentPreviewTarget] = useState<DocumentPreviewTarget | null>(null);
   const [changePasswordOpen, setChangePasswordOpen] = useState<boolean>(false);
@@ -833,6 +835,7 @@ export function App() {
                 onOpenDocumentPreview={setDocumentPreviewTarget}
                 darkMode={isDarkMode}
                 onToggleDarkMode={toggleDarkMode}
+                mobileProfileRequest={mobileProfileRequest}
               />
             </div>
           </header>
@@ -849,7 +852,7 @@ export function App() {
 
         {/* Mobile navigation replaces the desktop sidebar on narrow screens. */}
         <nav className="sk-mobile-bottom-nav no-print" aria-label="Mobile navigation">
-          {(['dashboard', 'settings'] as ModuleKey[]).map((key) => {
+          {(['dashboard'] as ModuleKey[]).map((key) => {
             const item = visibleNavItems.find((entry) => entry.key === key);
             if (!item) return null;
             const Icon = item.icon;
@@ -869,7 +872,35 @@ export function App() {
                 }}
               >
                 <Icon aria-hidden="true" />
-                <span>{item.label === 'Disbursements' ? 'Disburse' : item.label}</span>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+          <button type="button" onClick={() => { setMobileMoreOpen(false); setMobileProfileRequest((value) => value + 1); }}>
+            <UserRound aria-hidden="true" />
+            <span>Profile</span>
+          </button>
+          {(['settings'] as ModuleKey[]).map((key) => {
+            const item = visibleNavItems.find((entry) => entry.key === key);
+            if (!item) return null;
+            const Icon = item.icon;
+            const active = activeModule === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                className={active ? 'is-active' : ''}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  if (activeModule !== key) {
+                    setActiveModule(key);
+                    setIsModuleTransitionLoading(true);
+                  }
+                }}
+              >
+                <Icon aria-hidden="true" />
+                <span>{item.label}</span>
               </button>
             );
           })}

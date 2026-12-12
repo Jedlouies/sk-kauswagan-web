@@ -70,6 +70,7 @@ interface AppHeaderActionsProps {
   onOpenDocumentPreview: (target: DocumentPreviewTarget) => void;
   darkMode?: boolean;
   onToggleDarkMode?: () => void;
+  mobileProfileRequest?: number;
 }
 
 function humanize(value: string): string {
@@ -369,7 +370,7 @@ function CircularProfileCropDialog({ source, onCancel, onApply }: CircularProfil
   );
 }
 
-export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPreview, darkMode, onToggleDarkMode }: AppHeaderActionsProps) {
+export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPreview, darkMode, onToggleDarkMode, mobileProfileRequest }: AppHeaderActionsProps) {
   // The online-users strip is rendered by the application shell. Use delegated
   // pointer handling so it remains draggable without changing each avatar's
   // click action or requiring changes to the shell component.
@@ -929,6 +930,15 @@ export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPrevi
     void loadProfile();
   };
 
+  const lastMobileProfileRequest = useRef(mobileProfileRequest ?? 0);
+  useEffect(() => {
+    const request = mobileProfileRequest ?? 0;
+    if (request !== lastMobileProfileRequest.current) {
+      lastMobileProfileRequest.current = request;
+      handleOpenProfile();
+    }
+  }, [mobileProfileRequest]);
+
   return (
     <div className="no-print flex shrink-0 items-center gap-2">
       <button
@@ -1069,7 +1079,7 @@ export function AppHeaderActions({ user, profile, onSignOut, onOpenDocumentPrevi
         )}
       </div>
 
-      <div className="relative">
+      <div className="sk-header-account relative">
         <button type="button" onClick={() => setOpenMenu(openMenu === 'account' ? null : 'account')} aria-expanded={openMenu === 'account'} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white py-1 pl-1 pr-2.5 shadow-sm hover:bg-slate-50">
           {avatarUrl ? <img src={avatarUrl} alt="Profile" className="h-7 w-7 rounded-full border border-slate-200 object-cover" /> : <span className="flex h-7 w-7 items-center justify-center rounded-full bg-sky-100 text-sky-800"><UserRound className="h-4 w-4" /></span>}
           <span className="hidden max-w-[140px] truncate text-xs font-semibold text-slate-700 sm:inline">{profileName}</span>

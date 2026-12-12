@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { LoaderCircle, RefreshCw } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { useDragToPan } from '../../hooks/useDragToPan';
 import { useWheelScrollOutsidePreview } from '../../hooks/useWheelScrollOutsidePreview';
 import { inlineStylesIntoClone } from '../../lib/captureStyles';
@@ -586,7 +586,6 @@ export function StandardDocumentPreview({
     onZoomChange?.(bounded);
   };
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [manualRefreshKey, setManualRefreshKey] = useState(0);
   const { panHandlers, isDragging } = useDragToPan();
   const previewViewportRef = useWheelScrollOutsidePreview(zoom > 100);
 
@@ -802,7 +801,7 @@ export function StandardDocumentPreview({
       disposed = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [paperWidthMm, paperHeightMm, marginMm, refreshKey, manualRefreshKey, onPagesChange, fixedPage, renderScale, changedHighlightValues]);
+  }, [paperWidthMm, paperHeightMm, marginMm, refreshKey, onPagesChange, fixedPage, renderScale, changedHighlightValues]);
 
   const safeActivePage = pages.length
     ? Math.min(Math.max(0, activePage), pages.length - 1)
@@ -830,16 +829,6 @@ export function StandardDocumentPreview({
           }
         }}
       >
-        <button
-          type="button"
-          onClick={() => setManualRefreshKey((value) => value + 1)}
-          className="sk-preview-pagination-button inline-flex items-center gap-1 text-xs font-medium"
-          aria-label="Refresh document preview"
-          title="Refresh document preview"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh
-        </button>
         <button
           type="button"
           onClick={() => setActivePage((page) => Math.max(0, page - 1))}

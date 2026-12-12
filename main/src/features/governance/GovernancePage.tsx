@@ -1984,11 +1984,9 @@ function GovernancePageContent({
     source.addEventListener('input', renderPreview, true);
     source.addEventListener('change', renderPreview, true);
     renderPreview();
-    window.addEventListener('skdesk:refresh-document-preview', renderPreview);
 
     return () => {
       disposed = true;
-      window.removeEventListener('skdesk:refresh-document-preview', renderPreview);
       if (timer) window.clearTimeout(timer);
       observer.disconnect();
       source.removeEventListener('input', renderPreview, true);
@@ -3650,7 +3648,7 @@ function GovernancePageContent({
             onZoomChange={setPreviewZoom}
           />
 
-          <div className="min-w-0 overflow-x-hidden rounded-none border-0 bg-transparent p-0 print:overflow-visible print:rounded-none print:border-none print:bg-transparent print:p-0">
+          <div className="min-w-0 overflow-x-hidden rounded-xl border border-slate-300/80 bg-slate-200/80 p-4 print:overflow-visible print:rounded-none print:border-none print:bg-transparent print:p-0">
             
 
             <div
@@ -3685,7 +3683,6 @@ function GovernancePageContent({
                       }
                     }}
                   >
-                    <button type="button" onClick={() => window.dispatchEvent(new Event('skdesk:refresh-document-preview'))} className="sk-preview-pagination-button inline-flex items-center gap-1 text-xs font-medium" aria-label="Refresh document preview" title="Refresh document preview">↻ Refresh</button>
                     <button
                       type="button"
                       onClick={() => setPreviewPageIndex((prev) => Math.max(0, prev - 1))}

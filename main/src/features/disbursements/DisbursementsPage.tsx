@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import DatabaseRecordEditDialog from '../../components/ui/DatabaseRecordEditDialog';
-import { collectDocumentPageBreakHints, paginateCanvasWithMargins } from '../../components/ui/StandardDocumentPreview';
+import { capturePaginatedDocumentPages } from '../../components/ui/StandardDocumentPreview';
 import {
   Archive,
   Plus,
@@ -903,7 +903,7 @@ const resetZoom = () => setPreviewZoom(100);
   }, []);
 
   const loadDisbursementRecordsFromSupabase = useCallback(
-    async (silentIfOffline = false, onlyActiveTab = false): Promise<DisbursementDbRecord[]> => {
+    async (silentIfOffline = false): Promise<DisbursementDbRecord[]> => {
       if (isOfflineNow()) {
         if (!silentIfOffline) {
           showNoInternetDialog();
@@ -915,7 +915,7 @@ const resetZoom = () => setPreviewZoom(100);
 
       const tabResults = await Promise.all(
         TABS
-          .filter((tab) => (!dashboardPreviewTableName || tab.tableName === dashboardPreviewTableName) && (!onlyActiveTab || Boolean(dashboardPreviewRecordId) || tab.key === activeTab))
+          .filter((tab) => !dashboardPreviewTableName || tab.tableName === dashboardPreviewTableName)
           .map(async (tab) => {
             const recordQuery = supabase.from(tab.tableName as never).select('*').order('created_at', { ascending: false });
             const result = dashboardPreviewRecordId
@@ -1140,7 +1140,7 @@ const resetZoom = () => setPreviewZoom(100);
       hydrateNumbersFromDbRows(collected);
       return collected;
     },
-    [hydrateNumbersFromDbRows, showNoInternetDialog, dashboardPreviewRecordId, dashboardPreviewTableName, activeTab]
+    [hydrateNumbersFromDbRows, showNoInternetDialog, dashboardPreviewRecordId, dashboardPreviewTableName]
   );
 
   useEffect(() => {
@@ -1199,7 +1199,7 @@ const resetZoom = () => setPreviewZoom(100);
         if (!connected) {
           await ensureSupabaseConnected(setIsConnectingSupabase);
         }
-        await loadDisbursementRecordsFromSupabase(true, true);
+        await loadDisbursementRecordsFromSupabase(true);
       } catch {
         // Ignore offline errors
       }
@@ -1298,82 +1298,41 @@ const resetZoom = () => setPreviewZoom(100);
     orientation === 'portrait' ? paperSpec.heightMm : paperSpec.widthMm;
 
 
-  // Render the full document off-screen, then show it as fixed-size paper pages.
-  // This prevents long records from stretching one preview sheet vertically.
+  // Render the live Disbursement document through the shared capture pipeline.
+  // This applies the same paper sizing, cloned styles, font/image readiness,
+  // and pagination handling used by the other document preview features.
   useEffect(() => {
     const source = sheetRef.current;
     if (!source) return;
-    setPreviewPages([]);
-    setPreviewError(null);
 
     let timer: ReturnType<typeof window.setTimeout> | undefined;
     let renderId = 0;
     let disposed = false;
 
     const renderPreview = () => {
+      const thisRender = ++renderId;
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
-        const thisRender = ++renderId;
         try {
-          const { default: html2canvas } = await import('html2canvas-pro');
+          const pages = await capturePaginatedDocumentPages(
+            source,
+            pageWidthMm,
+            pageMinHeightMm,
+            12
+          );
 
-          // html2canvas cannot reliably capture an element positioned far outside
-          // the viewport. Clone the paper into a temporary in-viewport host.
-          const captureHost = document.createElement('div');
-          const captureId = `sk-paper-capture-${activeTab}-${thisRender}`;
-          captureHost.id = captureId;
-          captureHost.style.position = 'fixed';
-          captureHost.style.left = '0';
-          captureHost.style.top = '0';
-          captureHost.style.zIndex = '2147483000';
-          captureHost.style.opacity = '0';
-          captureHost.style.pointerEvents = 'none';
-          captureHost.style.background = '#ffffff';
-
-          const captureClone = source.cloneNode(true) as HTMLElement;
-          captureClone.style.position = 'static';
-          captureClone.style.left = 'auto';
-          captureClone.style.top = 'auto';
-          captureClone.style.zIndex = 'auto';
-          captureClone.style.margin = '0';
-          captureClone.style.boxShadow = 'none';
-          captureClone.style.transform = 'none';
-          captureClone.style.visibility = 'visible';
-          captureHost.appendChild(captureClone);
-          document.body.appendChild(captureHost);
-
-          let canvas: HTMLCanvasElement;
-          let pageBreakHints: ReturnType<typeof collectDocumentPageBreakHints> | undefined;
-          try {
-            canvas = await html2canvas(captureClone, {
-              scale: 1.5,
-              useCORS: true,
-              backgroundColor: '#ffffff',
-              logging: false,
-              onclone: (clonedDocument) => {
-                const host = clonedDocument.getElementById(captureId);
-                if (host) {
-                  host.style.opacity = '1';
-                  host.style.zIndex = '2147483000';
-                }
-              },
-            });
-            pageBreakHints = collectDocumentPageBreakHints(captureClone, canvas, pageWidthMm, pageMinHeightMm, 12);
-          } finally {
-            captureHost.remove();
+          if (disposed || thisRender !== renderId) return;
+          if (!pages.length) {
+            throw new Error('The Disbursement document did not produce any preview pages.');
           }
-
-          if (disposed || thisRender !== renderId || canvas.width === 0) return;
           setPreviewError(null);
-
-          const pageCanvases = paginateCanvasWithMargins(canvas, pageWidthMm, pageMinHeightMm, 12, pageBreakHints);
-          const pages = pageCanvases.map((pageCanvas) => pageCanvas.toDataURL('image/png'));
-          if (!disposed && thisRender === renderId) setPreviewPages(pages);
+          setPreviewPages(pages);
         } catch (error) {
-          console.error('Could not create paginated paper preview:', error);
+          console.error('Could not create paginated Disbursement preview:', error);
           if (!disposed && thisRender === renderId) {
+            setPreviewPages([]);
             setPreviewError(
-              error instanceof Error ? error.message : 'Could not render the page preview.'
+              error instanceof Error ? error.message : 'Could not render the Disbursement preview.'
             );
           }
         }
@@ -1389,16 +1348,15 @@ const resetZoom = () => setPreviewZoom(100);
     });
     source.addEventListener('input', renderPreview, true);
     source.addEventListener('change', renderPreview, true);
-    window.addEventListener('skdesk:refresh-document-preview', renderPreview);
     renderPreview();
 
     return () => {
       disposed = true;
+      renderId += 1;
       if (timer) window.clearTimeout(timer);
       observer.disconnect();
       source.removeEventListener('input', renderPreview, true);
       source.removeEventListener('change', renderPreview, true);
-      window.removeEventListener('skdesk:refresh-document-preview', renderPreview);
     };
   }, [pageWidthMm, pageMinHeightMm, activeTab]);
 
@@ -3654,7 +3612,7 @@ const resetZoom = () => setPreviewZoom(100);
                 </button>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto bg-transparent p-0">
+            <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 sm:p-4">
               {renderRecordDocumentPreview(viewingRecord, {
                 zoom: viewingPreviewZoom,
                 page: viewingPreviewPage,
@@ -3822,7 +3780,7 @@ const resetZoom = () => setPreviewZoom(100);
             zoom={previewZoom}
             error={previewError}
             emptyMessage="Preparing A4 preview…"
-            className="border-0 bg-transparent p-0 print:border-0 print:bg-transparent print:p-0"
+            className="border border-slate-300/80 bg-slate-200/80 p-4 print:border-0 print:bg-transparent print:p-0"
           />
 
           <div
