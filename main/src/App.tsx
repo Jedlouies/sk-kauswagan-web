@@ -9,6 +9,7 @@ import {
   BookOpen,
   Package,
   Settings,
+  GraduationCap,
   WifiOff,
   RefreshCw,
   UserPlus,
@@ -51,7 +52,8 @@ type ModuleKey =
   | 'cash-bank'
   | 'inventory'
   | 'profiles'
-  | 'settings';
+  | 'settings'
+  | 'tutorials';
 
 interface NavItem {
   key: ModuleKey;
@@ -123,6 +125,12 @@ const NAV_ITEMS: NavItem[] = [
     subtitle: 'System preferences and references',
     icon: Settings,
   },
+  {
+    key: 'tutorials',
+    label: 'Tutorials',
+    subtitle: 'Guides and walkthroughs',
+    icon: GraduationCap,
+  },
 ];
 
 function renderActiveModule(module: ModuleKey) {
@@ -145,6 +153,16 @@ function renderActiveModule(module: ModuleKey) {
       return <CreateProfilePage />;
     case 'settings':
       return <SkSettingsPage />;
+    case 'tutorials':
+      return (
+        <div className="flex min-h-[55vh] items-center justify-center">
+          <div className="text-center">
+            <GraduationCap className="mx-auto h-12 w-12 text-slate-300" />
+            <h2 className="mt-3 text-lg font-semibold text-slate-800">Tutorials</h2>
+            <p className="mt-1 text-sm text-slate-500">Coming soon</p>
+          </div>
+        </div>
+      );
   }
 }
 
@@ -638,6 +656,9 @@ export function App() {
   const renderModuleContent = () => {
     if (activeModule === 'profiles' && !isAdmin) {
       return <DashboardPage />;
+    }
+    if (activeModule === 'settings') {
+      return <SkSettingsPage darkMode={isDarkMode} onToggleDarkMode={toggleDarkMode} />;
     }
     return renderActiveModule(activeModule);
   };

@@ -697,11 +697,32 @@ export function StandardDocumentPreview({
               })
             );
 
-            await new Promise<void>((resolve) => {
-              window.requestAnimationFrame(() =>
-                window.requestAnimationFrame(() => resolve())
-              );
+            // Wait for table cells, wrapping, and font metrics to settle before
+            // measuring the page. A pair of animation frames is not sufficient
+            // when table rows expand after content has been laid out.
+            const waitForLayoutFrame = () => new Promise<void>((resolve) => {
+              window.requestAnimationFrame(() => resolve());
             });
+            const measureLayout = () => {
+              const root = clone.getBoundingClientRect();
+              const tables = Array.from(clone.querySelectorAll('table')).map((table) => {
+                const tableRect = table.getBoundingClientRect();
+                return `${tableRect.width.toFixed(2)}:${tableRect.height.toFixed(2)}:${table.rows.length}`;
+              });
+              return `${root.width.toFixed(2)}:${root.height.toFixed(2)}:${clone.scrollHeight}|${tables.join('|')}`;
+            };
+            let previousLayout = '';
+            let stableFrames = 0;
+            for (let frame = 0; frame < 12 && stableFrames < 3; frame += 1) {
+              await waitForLayoutFrame();
+              const currentLayout = measureLayout();
+              if (currentLayout === previousLayout) stableFrames += 1;
+              else stableFrames = 0;
+              previousLayout = currentLayout;
+            }
+            if (stableFrames < 3) {
+              throw new Error('The document tables are still changing size. Please wait and try again.');
+            }
 
             // Inventory Reports and Property & Equipment Cards are fixed-form
             // documents. Fit their marked content into the available sheet

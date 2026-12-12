@@ -40,6 +40,7 @@ import { incrementDocumentUsage } from '../../lib/documentLifecycle';
 import { DatabaseRowOutputActions } from '../../components/ui/DatabaseRowOutputActions';
 import { outputSavedRecord, downloadPreviewPagesAsPdf } from '../../lib/savedRecordOutput';
 import { runSingleFlight } from '../../lib/operationGuard';
+import { useSkSystem } from '../../hooks/useSkSystem';
 
 type ProcurementTabKey = 'pr' | 'rfq' | 'abstract' | 'po' | 'iar';
 type PaperSizeKey = 'a4' | 'letter' | 'legal';
@@ -501,6 +502,30 @@ export function ProcurementPage({
   dashboardPreviewRecordId,
   dashboardPreviewTableName,
 }: ProcurementDashboardPreviewProps = {}) {
+  const { suppliers } = useSkSystem();
+  const findSupplier = (name: string) => suppliers.find((supplier) => [supplier.supplierName, supplier.dealer].some((value) => value.trim().toLowerCase() === name.trim().toLowerCase()));
+  const applyPoSupplier = (name: string) => {
+    setPoSupplier(name);
+    const supplier = findSupplier(name);
+    if (supplier) {
+      setPoAddress(supplier.address || '');
+      setPoTin(supplier.tin || '');
+      setPoConforme(supplier.supplierName || name);
+      setIarSupplier(supplier.supplierName || name);
+      setIarAddress(supplier.address || '');
+    }
+  };
+  const applyIarSupplier = (name: string) => {
+    setIarSupplier(name);
+    const supplier = findSupplier(name);
+    if (supplier) {
+      setIarAddress(supplier.address || '');
+      setPoSupplier(supplier.supplierName || name);
+      setPoAddress(supplier.address || '');
+      setPoTin(supplier.tin || '');
+      setPoConforme(supplier.supplierName || name);
+    }
+  };
   const [currentUserId, setCurrentUserId] = useState<string>('anonymous');
   const [isUserResolved, setIsUserResolved] = useState<boolean>(false);
   const restoredForUserRef = useRef<string | null>(null);
@@ -3380,7 +3405,7 @@ useEffect(() => {
               <input
                 type="text"
                 value={poSupplier}
-                onChange={(e) => setPoSupplier(e.target.value)}
+                onChange={(e) => applyPoSupplier(e.target.value)}
                 onFocus={(e) =>
                   openFloatingInput(
                     e.currentTarget,
@@ -3389,7 +3414,8 @@ useEffect(() => {
                     (next) => setPoSupplier(next)
                   )
                 }
-                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier name"
+                list="skdesk-procurement-suppliers"
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Select or enter supplier name"
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -3573,7 +3599,7 @@ useEffect(() => {
                 <input
                   type="text"
                   value={iarSupplier}
-                  onChange={(e) => setIarSupplier(e.target.value)}
+                  onChange={(e) => applyIarSupplier(e.target.value)}
                   onFocus={(e) =>
                     openFloatingInput(
                       e.currentTarget,
@@ -3582,7 +3608,8 @@ useEffect(() => {
                       (next) => setIarSupplier(next)
                     )
                   }
-                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Enter supplier name"
+                  list="skdesk-procurement-suppliers"
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Select or enter supplier name"
                 />
               </div>
               <div>
@@ -5458,6 +5485,15 @@ useEffect(() => {
   }
 
   return (
+    <>
+      <datalist id="skdesk-procurement-suppliers">
+        {suppliers.flatMap((supplier) => [
+          <option key={`${supplier.id}-name`} value={supplier.supplierName} label={[supplier.address, supplier.tin].filter(Boolean).join(' • ')} />,
+          ...(supplier.dealer && supplier.dealer !== supplier.supplierName
+            ? [<option key={`${supplier.id}-dealer`} value={supplier.dealer} label={[supplier.address, supplier.tin].filter(Boolean).join(' • ')} />]
+            : []),
+        ])}
+      </datalist>
     <div className="space-y-4">
       <style>{`@media print { @page { size: ${paperSpec.cssSize} ${orientation}; margin: 0; } }`}</style>
 
@@ -5825,5 +5861,6 @@ useEffect(() => {
           </div>
         </div>
       </div>
+    </>
   );
 }
