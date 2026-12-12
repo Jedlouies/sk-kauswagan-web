@@ -287,9 +287,7 @@ export function DashboardPage() {
       const quarterEnd = `${financialYear}-${String(lastMonth).padStart(2, '0')}-${String(new Date(financialYear, lastMonth, 0).getDate()).padStart(2, '0')}`;
       const [budgetResult, cashResult] = await Promise.all([
         db.from('budget_registries')
-          .select('total_budget, total_commitments, total_payments, balance_available_budget, prepared_date')
-          .gte('prepared_date', quarterStart)
-          .lte('prepared_date', quarterEnd)
+          .select('total_budget, total_commitments, total_payments, balance_available_budget, prepared_date, created_at, updated_at')
           .order('updated_at', { ascending: false }),
         db.from('cash_registers')
           .select('register_type, totals_carried_forward, prepared_date, updated_at, created_at')
@@ -301,8 +299,17 @@ export function DashboardPage() {
       if (budgetResult.error) throw budgetResult.error;
       if (cashResult.error) throw cashResult.error;
 
-      const budgetRows = (budgetResult.data ?? []) as Record<string, unknown>[];
-      const cashRows = (cashResult.data ?? []) as Record<string, unknown>[];
+      const budgetRows = ((budgetResult.data ?? []) as Record<string, unknown>[]).filter((row) => {
+        // Older or newly-created registry rows can have a blank prepared_date.
+        // Fall back to the database creation date so they still appear in the
+        // correct dashboard quarter instead of being silently excluded.
+        const recordDate = String(row.prepared_date || row.created_at || row.updated_at || '').slice(0, 10);
+        return recordDate >= quarterStart && recordDate <= quarterEnd;
+      });
+      const cashRows = ((cashResult.data ?? []) as Record<string, unknown>[]).filter((row) => {
+        const recordDate = String(row.prepared_date || row.created_at || row.updated_at || '').slice(0, 10);
+        return recordDate >= quarterStart && recordDate <= quarterEnd;
+      });
       const totalBudget = budgetRows.reduce((sum, row) => sum + numericValue(row.total_budget), 0);
       const commitments = budgetRows.reduce((sum, row) => sum + numericValue(row.total_commitments), 0);
       const payments = budgetRows.reduce((sum, row) => sum + numericValue(row.total_payments), 0);

@@ -62,11 +62,21 @@ export async function printPreviewPages({
     throw new Error('No preview pages are available. Wait for the document preview to finish rendering.');
   }
 
-  // Open the print window synchronously from the user's button click to avoid
-  // popup-blocker rejection after asynchronous work.
-  const printWindow = window.open('', '_blank', 'width=1100,height=850');
-  if (!printWindow) {
-    throw new Error('The browser blocked the print window. Allow pop-ups for this SK Desk site and try again.');
+  // Use a hidden same-page iframe instead of window.open so printing does not
+  // leave an extra about:blank/PDF tab behind.
+  const printFrame = document.createElement('iframe');
+  printFrame.setAttribute('title', 'SK Desk print document');
+  printFrame.setAttribute('aria-hidden', 'true');
+  Object.assign(printFrame.style, {
+    position: 'fixed', left: '0', bottom: '0', width: '1px', height: '1px',
+    border: '0', opacity: '0', pointerEvents: 'none',
+  });
+  document.body.appendChild(printFrame);
+  const printWindow = printFrame.contentWindow;
+  const printDocument = printFrame.contentDocument;
+  if (!printWindow || !printDocument) {
+    printFrame.remove();
+    throw new Error('The browser could not prepare the document for printing.');
   }
 
   let finished = false;
@@ -145,7 +155,7 @@ export async function printPreviewPages({
       afterPrint?.();
     } finally {
       window.setTimeout(() => {
-        try { printWindow.close(); } catch { /* browser may already close it */ }
+        printFrame.remove();
       }, 200);
     }
   };
@@ -159,23 +169,22 @@ export async function printPreviewPages({
     timeoutId = window.setTimeout(() => {
       if (finished) return;
       finished = true;
-      try { printWindow.close(); } catch { /* ignore */ }
+      printFrame.remove();
       reject(new Error('The print window did not report that its print preview was closed.'));
     }, 10 * 60 * 1000);
   });
 
   try {
-    printWindow.document.open();
-    printWindow.document.write(html);
-    printWindow.document.close();
+    printDocument.open();
+    printDocument.write(html);
+    printDocument.close();
 
     await waitForPrintImages(printWindow);
-    await (printWindow.document.fonts?.ready ?? Promise.resolve());
+    await (printDocument.fonts?.ready ?? Promise.resolve());
 
     printWindow.focus();
     onPrint?.();
-    // The window was opened synchronously from the user interaction; the
-    // loaded raster pages are now ready for the native print dialog.
+    // Invoke the native dialog from the iframe without opening another tab.
     printWindow.print();
 
     await printFinished;
@@ -183,7 +192,7 @@ export async function printPreviewPages({
     if (!finished) {
       finished = true;
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
-      try { printWindow.close(); } catch { /* ignore */ }
+      printFrame.remove();
     }
     throw error;
   }
