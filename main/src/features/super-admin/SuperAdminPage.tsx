@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Database, RefreshCw, LogOut, Wrench, Users, ShieldAlert, Clock3, FileText, Radio, Power, Download, Search, FileDown, Monitor, Smartphone, Tablet, Loader2 } from 'lucide-react';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from '../../lib/supabase';
 import { checkSupabaseConnected } from '../../lib/supabaseConnection';
 import { getSuperAdminProfileId } from '../../lib/superAdminIdentity';
@@ -119,21 +120,37 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
 
   useEffect(() => { void refresh(); const timer = window.setInterval(() => void refresh(), 30000); return () => { window.clearInterval(timer); if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current); }; }, [refresh]);
 
-  // Live presence: listen to the same realtime channel the users publish to.
-  // This gives the real "online since" and every device each account is using.
+  // Live presence: listen to the same realtime topic the users publish to.
+  // A dedicated client is used because the shared client already owns a channel
+  // on this topic (the app's own presence hook), and a subscribed channel cannot
+  // accept new presence listeners.
   useEffect(() => {
-    const channel = supabase.channel('skdesk-sidebar-presence', { config: { presence: { key: `super-admin-monitor-${Math.random().toString(36).slice(2)}` } } });
-    const sync = () => {
-      const next: Record<string, LiveMeta[]> = {};
-      Object.values(channel.presenceState()).flat().forEach((entry: any) => {
-        if (!entry?.user_id) return;
-        if (!next[entry.user_id]) next[entry.user_id] = [];
-        next[entry.user_id].push(entry as LiveMeta);
+    let cancelled = false;
+    let monitor: SupabaseClient | null = null;
+    void (async () => {
+      const { data } = await supabase.auth.getSession();
+      if (cancelled) return;
+      monitor = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'skdesk-monitor-presence' },
       });
-      setLivePresence(next);
+      if (data.session?.access_token) monitor.realtime.setAuth(data.session.access_token);
+      const channel = monitor.channel('skdesk-sidebar-presence', { config: { presence: { key: `super-admin-monitor-${Math.random().toString(36).slice(2)}` } } });
+      const sync = () => {
+        if (cancelled) return;
+        const next: Record<string, LiveMeta[]> = {};
+        Object.values(channel.presenceState()).flat().forEach((entry: any) => {
+          if (!entry?.user_id) return;
+          if (!next[entry.user_id]) next[entry.user_id] = [];
+          next[entry.user_id].push(entry as LiveMeta);
+        });
+        setLivePresence(next);
+      };
+      channel.on('presence', { event: 'sync' }, sync).on('presence', { event: 'join' }, sync).on('presence', { event: 'leave' }, sync).subscribe();
+    })();
+    return () => {
+      cancelled = true;
+      if (monitor) { void monitor.removeAllChannels(); monitor = null; }
     };
-    channel.on('presence', { event: 'sync' }, sync).on('presence', { event: 'join' }, sync).on('presence', { event: 'leave' }, sync).subscribe();
-    return () => { void supabase.removeChannel(channel); };
   }, []);
   useEffect(() => { const timer = window.setInterval(() => setTick((v) => v + 1), 15000); return () => window.clearInterval(timer); }, []);
 
