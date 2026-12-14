@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { getSuperAdminProfileId } from '../lib/superAdminIdentity';
+import { getDeviceInfo } from '../lib/deviceInfo';
 
 export interface SidebarUser {
   id: string;
@@ -23,6 +24,9 @@ interface PresencePayload {
   committee: string;
   avatar_url: string | null;
   online_since: string;
+  device_id?: string;
+  device_label?: string;
+  device_type?: string;
 }
 
 export function useSidebarPresence(
@@ -64,6 +68,7 @@ export function useSidebarPresence(
       // (profiles.online_session_started_at) and replaces this value before the
       // presence payload is tracked, so refreshing never restarts the duration.
       online_since: new Date().toISOString(),
+      ...getDeviceInfo(),
     };
 
     setProfiles([{

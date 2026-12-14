@@ -363,7 +363,18 @@ export function App() {
     return () => list.removeEventListener('wheel', scrollHorizontally);
   }, []);
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+  // Remember the open menu so a browser refresh stays on the same page.
+  const [activeModule, setActiveModuleState] = useState<ModuleKey>(() => {
+    try {
+      const saved = window.sessionStorage.getItem('skdesk_active_module');
+      if (saved && NAV_ITEMS.some((item) => item.key === saved)) return saved as ModuleKey;
+    } catch { /* storage unavailable */ }
+    return 'dashboard';
+  });
+  const setActiveModule = useCallback((key: ModuleKey) => {
+    setActiveModuleState(key);
+    try { window.sessionStorage.setItem('skdesk_active_module', key); } catch { /* ignore */ }
+  }, []);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileProfileRequest, setMobileProfileRequest] = useState(0);
   const [isModuleTransitionLoading, setIsModuleTransitionLoading] = useState(false);
