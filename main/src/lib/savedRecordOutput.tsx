@@ -207,11 +207,7 @@ export async function outputSavedRecord(options: SavedRecordOutputOptions): Prom
         pageHeightMm,
         title: fileName,
         afterPrint: () => {
-          // The browser reports that the print dialog session has closed.
-          // Its API cannot distinguish Print from Cancel.
-          window.alert(
-            `Print dialog closed successfully. The print request for "${fileName}" was sent to the browser.`
-          );
+          // Only reached after the user confirmed the print (see printPreviewPages).
           void Promise.resolve(onComplete?.()).catch((error) =>
             console.error('Could not record the completed print session:', error)
           );

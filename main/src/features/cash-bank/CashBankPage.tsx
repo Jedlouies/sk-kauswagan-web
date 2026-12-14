@@ -1073,7 +1073,6 @@ function CashBankPageContent({
       pageWidthMm,
       pageHeightMm,
       afterPrint: () => {
-        window.alert('Print dialog closed successfully. The print request was sent to the browser.');
         void Promise.all(activeUsageRecords.map((record) => incrementDocumentUsage(record.tableName, record.id, 'print')))
           .then(() => {
             const printedIds = new Set(activeUsageRecords.map((record) => record.id));

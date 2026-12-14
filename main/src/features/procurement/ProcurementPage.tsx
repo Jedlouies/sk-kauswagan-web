@@ -22,6 +22,7 @@ import { SignatoryNameInput } from '../../components/ui/FormControls';
 import { StandardPreviewPages } from '../../components/ui/StandardPreviewPages';
 import { StandardDocumentPreview, capturePaginatedDocumentPages } from '../../components/ui/StandardDocumentPreview';
 import { printPreviewPages } from '../../lib/printPreview';
+import { SupplierNameInput } from '../../components/ui/SupplierNameInput';
 import { SaveConfirmModal } from '../../components/ui/SaveConfirmModal';
 import {
   StatusDialog,
@@ -1852,7 +1853,6 @@ useEffect(() => {
       pageWidthMm,
       pageHeightMm: pageMinHeightMm,
       afterPrint: () => {
-        window.alert('Print dialog closed successfully. The print request was sent to the browser.');
         void incrementDocumentUsage(currentTabMeta.tableName, activeSavedRecord.id, 'print')
           .then(() => setDbRecords((current) => current.map((item) =>
             item.id === activeSavedRecord.id
@@ -3402,20 +3402,12 @@ useEffect(() => {
               <label className="block text-xs font-medium text-slate-700">
                 Supplier
               </label>
-              <input
-                type="text"
+              <SupplierNameInput
                 value={poSupplier}
                 onChange={(e) => applyPoSupplier(e.target.value)}
-                onFocus={(e) =>
-                  openFloatingInput(
-                    e.currentTarget,
-                    'text',
-                    poSupplier,
-                    (next) => setPoSupplier(next)
-                  )
-                }
-                list="skdesk-procurement-suppliers"
-                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" placeholder="Select or enter supplier name"
+                onSupplierSelect={(supplier) => applyPoSupplier(supplier.supplierName)}
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                placeholder="Select or enter supplier name"
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">

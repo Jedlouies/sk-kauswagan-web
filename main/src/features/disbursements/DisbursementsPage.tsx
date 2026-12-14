@@ -1410,7 +1410,6 @@ const resetZoom = () => setPreviewZoom(100);
       pageWidthMm,
       pageHeightMm: pageMinHeightMm,
       afterPrint: () => {
-        window.alert('Print dialog closed successfully. The print request was sent to the browser.');
         void incrementDocumentUsage(currentTabMeta.tableName, activeSavedRecord.id, 'print')
           .then(() => setDbRecords((current) => current.map((item) =>
             item.id === activeSavedRecord.id

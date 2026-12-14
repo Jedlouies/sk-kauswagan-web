@@ -1263,3 +1263,10 @@ html:not(.sk-dark-mode):not([data-theme="dark"]) .sk-system-workspace > aside na
   font-size: 12px !important;
   line-height: 1.35 !important;
 }
+
+.sk-dark-mode input[role="combobox"] {
+  color-scheme: dark !important;
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #475569 !important;
+}

@@ -300,7 +300,17 @@ export function useSidebarPresence(
     }
   });
 
-  return Array.from(roster.values()).sort(
-    (a, b) => Number(b.online) - Number(a.online) || a.full_name.localeCompare(b.full_name)
-  );
+  // Chronological order: people who are online right now come first, with the
+  // most recent sign-in on top; everyone else follows by most recent last-online.
+  const time = (value: string | null) => {
+    const parsed = value ? new Date(value).getTime() : NaN;
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  return Array.from(roster.values()).sort((a, b) => {
+    if (a.online !== b.online) return Number(b.online) - Number(a.online);
+    if (a.online && b.online) {
+      return time(b.online_since) - time(a.online_since) || a.full_name.localeCompare(b.full_name);
+    }
+    return time(b.last_online_at) - time(a.last_online_at) || a.full_name.localeCompare(b.full_name);
+  });
 }

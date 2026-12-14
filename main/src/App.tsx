@@ -174,25 +174,10 @@ async function verifyInternetReachability(): Promise<boolean> {
     return false;
   }
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
-
-    // Probe a lightweight local/app endpoint with cache busting + no-store
-    const [appResponse, supabaseReachable] = await Promise.all([
-      fetch(`/sk-logo.png?_online_check=${Date.now()}`, {
-        method: 'HEAD',
-        cache: 'no-store',
-        signal: controller.signal,
-      }),
-      checkSupabaseConnected(),
-    ]);
-
-    window.clearTimeout(timeoutId);
-    return appResponse.ok && supabaseReachable;
-  } catch {
-    return false;
-  }
+  // The website is already loaded, so probing a static image with HEAD can
+  // produce false offline reports on some hosts/CDNs. Check the actual
+  // Supabase REST gateway instead.
+  return checkSupabaseConnected();
 }
 
 function formatLastOnline(lastOnlineAt: string | null | undefined, now: number): string {
@@ -385,10 +370,14 @@ export function App() {
   const [documentPreviewTarget, setDocumentPreviewTarget] = useState<DocumentPreviewTarget | null>(null);
   const [changePasswordOpen, setChangePasswordOpen] = useState<boolean>(false);
 
-  // Always-on internet monitoring (offline mode disabled)
-  const [hasInternet, setHasInternet] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  // Connection monitoring uses a grace period to avoid false offline alerts
+  // during short Supabase/network interruptions.
+  const [hasInternet, setHasInternet] = useState<boolean>(true);
+  const hasInternetRef = useRef(true);
+  const failureSinceRef = useRef<number | null>(null);
+  const recoverySinceRef = useRef<number | null>(null);
+  const checkInFlightRef = useRef(false);
+  const outageWarningShownRef = useRef(false);
   const [checkingInternet, setCheckingInternet] = useState<boolean>(false);
 
   // Status modal state (used for automatic "No Internet" error and alerts)
@@ -442,37 +431,78 @@ export function App() {
   }, [activeModule, isModuleTransitionLoading]);
 
   const showNoInternetError = useCallback(() => {
+    // Show at most one warning for a single outage. Closing it will not cause
+    // it to reopen until the connection has been fully restored and fails again.
+    if (outageWarningShownRef.current) return;
+    outageWarningShownRef.current = true;
     setStatusDialog({
       open: true,
       type: 'error',
       title: 'System Connection Error',
       message: 'The application server or Supabase cannot be reached.',
       detail:
-        'SK Desk is checking the connection automatically. Check your internet connection or wait for the service to recover before continuing.',
+        'SK Desk is retrying automatically. The warning will clear after the connection has remained stable.',
     });
   }, []);
 
   const runConnectivityCheck = useCallback(async () => {
+    if (checkInFlightRef.current) return hasInternetRef.current;
+    checkInFlightRef.current = true;
     setCheckingInternet(true);
-    const online = await verifyInternetReachability();
-    setCheckingInternet(false);
-    setHasInternet(online);
+    try {
+      const online = await verifyInternetReachability();
+      const now = Date.now();
 
-    if (!online) {
-      showNoInternetError();
-    } else {
-      setStatusDialog((prev) =>
-        prev.title === 'System Connection Error' ? INITIAL_STATUS_DIALOG : prev
-      );
+      if (online) {
+        failureSinceRef.current = null;
+        if (hasInternetRef.current) {
+          recoverySinceRef.current = null;
+          return true;
+        }
+
+        // Once an outage is declared, require 30 seconds of successful
+        // connectivity before restoring the application to healthy state.
+        if (recoverySinceRef.current === null) {
+          recoverySinceRef.current = now;
+          return false;
+        }
+        if (now - recoverySinceRef.current >= 30_000) {
+          hasInternetRef.current = true;
+          setHasInternet(true);
+          recoverySinceRef.current = null;
+          outageWarningShownRef.current = false;
+          setStatusDialog((prev) =>
+            prev.title === 'System Connection Error' ? INITIAL_STATUS_DIALOG : prev
+          );
+          return true;
+        }
+        return false;
+      }
+
+      recoverySinceRef.current = null;
+      if (failureSinceRef.current === null) {
+        failureSinceRef.current = now;
+      }
+      // A brief failed request should not interrupt the user. Declare an
+      // outage only after 15 seconds of continuous failed health checks.
+      if (now - failureSinceRef.current >= 15_000) {
+        hasInternetRef.current = false;
+        setHasInternet(false);
+        showNoInternetError();
+      }
+      return hasInternetRef.current;
+    } finally {
+      checkInFlightRef.current = false;
+      setCheckingInternet(false);
     }
-
-    return online;
   }, [showNoInternetError]);
 
   useEffect(() => {
     const handleOffline = () => {
-      setHasInternet(false);
-      showNoInternetError();
+      // navigator.offline can be transient; let the normal 15-second grace
+      // period confirm whether the service is genuinely unavailable.
+      if (failureSinceRef.current === null) failureSinceRef.current = Date.now();
+      void runConnectivityCheck();
     };
 
     const handleOnline = () => {
@@ -482,27 +512,21 @@ export function App() {
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
 
-    // Immediate check on mount + continuous polling every 6 seconds
     void runConnectivityCheck();
     const intervalId = window.setInterval(() => {
       void runConnectivityCheck();
-    }, 6000);
+    }, 10_000);
 
     return () => {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
       window.clearInterval(intervalId);
     };
-  }, [runConnectivityCheck, showNoInternetError]);
+  }, [runConnectivityCheck]);
 
-  const handleCloseStatusDialog = async () => {
-    if (!hasInternet) {
-      const reconnected = await runConnectivityCheck();
-      if (!reconnected) {
-        showNoInternetError();
-        return;
-      }
-    }
+  const handleCloseStatusDialog = () => {
+    // Dismiss only the current warning. Automatic monitoring continues, and
+    // the same outage will not reopen the dialog repeatedly.
     setStatusDialog(INITIAL_STATUS_DIALOG);
   };
 

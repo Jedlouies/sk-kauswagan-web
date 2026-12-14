@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Database, RefreshCw, LogOut, Wrench, CheckCircle2, XCircle, Users, ShieldAlert, Clock3, Server, FileText, Radio, Power } from 'lucide-react';
+import { Activity, Database, RefreshCw, LogOut, Wrench, CheckCircle2, XCircle, Users, ShieldAlert, Clock3, Server, FileText, Radio, Power, Download, Search } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { checkSupabaseConnected } from '../../lib/supabaseConnection';
 import { getSuperAdminProfileId } from '../../lib/superAdminIdentity';
@@ -12,8 +12,12 @@ const MONITORED_TABLES = [
   'liquidation_reports', 'reimbursement_expense_receipts', 'cash_registers',
   'check_logbook_entries', 'bank_reconciliation_statements', 'stock_cards',
   'property_equipment_cards', 'inventory_supplies_reports', 'inventory_ppe_reports',
-  'request_letters', 'skdesk_notifications',
+  'skdesk_notifications',
 ];
+const SETUP_MIGRATION = 'supabase/migrations/20261214000000_super_admin_monitoring.sql';
+const ONLINE_WINDOW_MS = 90_000;
+const isMissingObject = (message: string) => /does not exist|could not find|schema cache|relation .* not|permission denied|row-level security/i.test(message);
+const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
 type TableStatus = { name: string; count: number | null; error?: string };
 type AnyRow = Record<string, any>;
@@ -38,6 +42,9 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
   const [maintenanceMessage, setMaintenanceMessage] = useState('SK Desk is temporarily under maintenance. Please try again later.');
   const [maintenanceSaving, setMaintenanceSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
+  const [logQuery, setLogQuery] = useState('');
   const [highlightedRows, setHighlightedRows] = useState<Set<string>>(new Set());
   const previousMonitoringIds = useRef<{ audit: Set<string>; logins: Set<string>; requests: Set<string> } | null>(null);
   const highlightTimer = useRef<number | null>(null);
@@ -62,8 +69,15 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
     ]);
     setTables(tableResults);
     const adminId = await getSuperAdminProfileId();
-    if (profileResult.error) failures.push(`Profiles: ${profileResult.error.message}`);
-    else setProfiles((profileResult.data ?? []).filter((profile: AnyRow) => profile.id !== adminId && String(profile.email ?? '').toLowerCase() !== 'camara.jedlouies15@gmail.com'));
+    let profileRows: AnyRow[] | null = profileResult.data ?? null;
+    let profileError = profileResult.error;
+    if (profileError) {
+      // Presence columns may not exist yet; still list the users so the page works.
+      const fallback = await (supabase as any).from('profiles').select('id, full_name, position, is_active').order('full_name');
+      if (!fallback.error) { profileRows = fallback.data ?? []; profileError = null; failures.push('Presence columns are missing on profiles.'); }
+    }
+    if (profileError) failures.push(`Profiles: ${profileError.message}`);
+    else setProfiles((profileRows ?? []).filter((profile: AnyRow) => profile.id !== adminId && String(profile.email ?? '').toLowerCase() !== 'camara.jedlouies15@gmail.com'));
 
     const nextAudit = auditResult.data ?? [];
     const nextLogins = loginResult.data ?? [];
@@ -92,12 +106,14 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
       setMaintenance(Boolean(maintenanceResult.data.maintenance_mode));
       setMaintenanceMessage(maintenanceResult.data.maintenance_message || 'SK Desk is temporarily under maintenance. Please try again later.');
     }
+    setSetupNeeded(failures.some(isMissingObject) || tableResults.some((t) => t.error && isMissingObject(t.error)));
     setErrors(failures); setLastChecked(new Date().toISOString()); setChecking(false);
   }, []);
 
   useEffect(() => { void refresh(); const timer = window.setInterval(() => void refresh(), 30000); return () => { window.clearInterval(timer); if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current); }; }, [refresh]);
 
   const setMaintenanceMode = async (enabled: boolean) => {
+    if (enabled && !window.confirm('Enable maintenance mode? All regular users will be blocked until you disable it.')) return;
     setMaintenanceSaving(true);
     const { error } = await (supabase as any).from('skdesk_system_control').upsert({ id: 1, maintenance_mode: enabled, maintenance_message: maintenanceMessage, updated_at: new Date().toISOString() });
     if (error) window.alert(`Could not update maintenance mode: ${error.message}`); else setMaintenance(enabled);
@@ -110,7 +126,33 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
     setMaintenanceSaving(false);
   };
 
-  const onlineUsers = useMemo(() => profiles.filter((p) => p.online_session_started_at && Date.now() - new Date(p.last_seen_at || 0).getTime() < 90000), [profiles]);
+  const isProfileOnline = (p: AnyRow) => Boolean(p.online_session_started_at && Date.now() - new Date(p.last_seen_at || 0).getTime() < ONLINE_WINDOW_MS);
+  const onlineUsers = useMemo(() => profiles.filter(isProfileOnline), [profiles]);
+  const visibleProfiles = useMemo(() => {
+    const q = userQuery.trim().toLowerCase();
+    const stamp = (value?: string | null) => (value ? new Date(value).getTime() || 0 : 0);
+    return profiles
+      .filter((p) => !q || `${p.full_name ?? ''} ${p.position ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aOn = isProfileOnline(a); const bOn = isProfileOnline(b);
+        if (aOn !== bOn) return Number(bOn) - Number(aOn);
+        if (aOn && bOn) return stamp(b.online_session_started_at) - stamp(a.online_session_started_at);
+        return stamp(b.last_seen_at) - stamp(a.last_seen_at) || String(a.full_name ?? '').localeCompare(String(b.full_name ?? ''));
+      });
+  }, [profiles, userQuery]);
+  const matchesLog = (...values: unknown[]) => { const q = logQuery.trim().toLowerCase(); return !q || values.map((v) => String(v ?? '')).join(' ').toLowerCase().includes(q); };
+  const shownAudit = audit.filter((r) => matchesLog(r.actor_name, r.actor_position, r.action, r.table_name, r.record_ref, r.record_id));
+  const shownLogins = logins.filter((r) => matchesLog(r.email, r.failure_reason, r.success ? 'success' : 'failed'));
+  const shownRequests = requests.filter((r) => matchesLog(r.method, r.path, r.status_code, r.user_id));
+  const exportAuditCsv = () => {
+    const header = ['When', 'Who', 'Position', 'Action', 'Table', 'Record', 'Details'];
+    const lines = shownAudit.map((r) => [r.created_at, r.actor_name || r.actor_id || 'System', r.actor_position || '', r.action, r.table_name, r.record_ref || r.record_id, JSON.stringify(r.metadata ?? {})].map(csvCell).join(','));
+    const blob = new Blob([[header.map(csvCell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = `skdesk-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+  };
   const failedLogins = logins.filter((row) => !row.success);
   const recentFailureCount = failedLogins.filter((row) => Date.now() - new Date(row.created_at).getTime() < 15 * 60 * 1000).length;
   const failureGroups = Array.from(
@@ -135,7 +177,7 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
       <div className="mx-auto max-w-[1800px] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 pb-3">
           <div><h1 className="text-lg font-bold">SK Desk / System Control</h1><p className="text-xs text-slate-500">Super Admin · Last refresh: {dateTime(lastChecked)}</p></div>
-          <div className="flex gap-2"><button onClick={() => void refresh()} disabled={checking} className="rounded border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><RefreshCw className={`mr-1 inline h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />Refresh</button><button onClick={() => void onSignOut()} className="rounded bg-slate-800 px-3 py-2 text-xs font-semibold text-white"><LogOut className="mr-1 inline h-3.5 w-3.5" />Sign out</button></div>
+          <div className="flex gap-2"><button onClick={exportAuditCsv} disabled={!shownAudit.length} className="rounded border border-slate-300 bg-white px-3 py-2 text-xs font-semibold disabled:opacity-50"><Download className="mr-1 inline h-3.5 w-3.5" />Export audit CSV</button><button onClick={() => void refresh()} disabled={checking} className="rounded border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"><RefreshCw className={`mr-1 inline h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />Refresh</button><button onClick={() => void onSignOut()} className="rounded bg-slate-800 px-3 py-2 text-xs font-semibold text-white"><LogOut className="mr-1 inline h-3.5 w-3.5" />Sign out</button></div>
         </div>
 
         <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
@@ -149,7 +191,7 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
           <Metric label="Audit events loaded" value={String(audit.length)} icon={<Clock3 />} />
         </section>
 
-        {errors.length > 0 && <div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"><b>Monitoring warnings</b>{errors.map((e) => <p key={e}>{e}</p>)}<p className="mt-1">If a monitoring table is missing, apply the included SQL migration.</p></div>}
+        {errors.length > 0 && <div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"><b>Monitoring warnings</b>{errors.map((e) => <p key={e}>{e}</p>)}<p className="mt-1">{setupNeeded ? <>Some monitoring tables, columns or functions are missing or not readable. Run <code className="rounded bg-amber-100 px-1">{SETUP_MIGRATION}</code> in the Supabase SQL editor, then press Refresh.</> : 'If a monitoring table is missing, apply the included SQL migration.'}</p></div>}
 
         <section className="grid gap-3 xl:grid-cols-[1.1fr_1.9fr]">
           <div className="rounded border border-slate-300 bg-white p-3">
@@ -165,14 +207,15 @@ export function SuperAdminPage({ onSignOut }: { onSignOut: () => Promise<void> }
         </section>
 
         <section className="rounded border border-slate-300 bg-white p-3">
-          <h2 className="mb-2 text-sm font-bold">User presence · {onlineUsers.length} online</h2>
-          <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-slate-100"><tr>{['User','Position','Status','Online since','Current duration','Last online'].map((h) => <th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{profiles.map((p) => { const isOnline = Boolean(p.online_session_started_at && Date.now() - new Date(p.last_seen_at || 0).getTime() < 90000); return <tr key={p.id} className="border-t border-slate-100"><td className="p-2 font-semibold">{p.full_name || p.id}</td><td className="p-2">{p.position || '—'}</td><td className="p-2"><span className={isOnline ? 'text-emerald-700' : 'text-slate-500'}>{isOnline ? 'Online' : 'Offline'}</span></td><td className="p-2">{isOnline ? dateTime(p.online_session_started_at) : '—'}</td><td className="p-2 tabular-nums">{isOnline ? duration(p.online_session_started_at) : '—'}</td><td className="p-2">{dateTime(p.last_seen_at)}</td></tr>; })}</tbody></table></div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-bold">User presence · {onlineUsers.length} online</h2><label className="relative"><Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input value={userQuery} onChange={(e) => setUserQuery(e.target.value)} placeholder="Search user or position" className="w-56 rounded border border-slate-300 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-900" /></label></div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead className="bg-slate-100"><tr>{['User','Position','Status','Online since','Current duration','Last online'].map((h) => <th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{visibleProfiles.map((p) => { const isOnline = isProfileOnline(p); return <tr key={p.id} className="border-t border-slate-100"><td className="p-2 font-semibold">{p.full_name || p.id}</td><td className="p-2">{p.position || '—'}</td><td className="p-2"><span className={isOnline ? 'text-emerald-700' : 'text-slate-500'}>{isOnline ? 'Online' : 'Offline'}</span></td><td className="p-2">{isOnline ? dateTime(p.online_session_started_at) : '—'}</td><td className="p-2 tabular-nums">{isOnline ? duration(p.online_session_started_at) : '—'}</td><td className="p-2">{dateTime(p.last_seen_at)}</td></tr>; })}</tbody></table></div>
         </section>
 
+        <div className="flex justify-end"><label className="relative"><Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input value={logQuery} onChange={(e) => setLogQuery(e.target.value)} placeholder="Filter audit, login and request logs" className="w-72 rounded border border-slate-300 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-900" /></label></div>
         <section className="grid gap-3 xl:grid-cols-2">
-          <DataTable title="Audit trail · latest 100" headers={['When','Who','Position','Action','Table','Record reference','Change details']} rows={audit.map((r) => [dateTime(r.created_at), r.actor_name || r.actor_id || 'System', r.actor_position || '—', r.action, r.table_name, r.record_ref || r.record_id, JSON.stringify(r.metadata ?? {}).slice(0, 240)])} rowIds={audit.map((r) => `audit:${String(r.id ?? `${r.created_at}:${r.record_id ?? ''}`)}`)} highlightedRows={highlightedRows} />
-          <DataTable title="Login monitoring · latest 100" headers={['When','Account','Result','Reason']} rows={logins.map((r) => [dateTime(r.created_at), r.email || '—', r.success ? 'Success' : 'Failed', r.failure_reason || '—'])} rowIds={logins.map((r) => `logins:${String(r.id ?? `${r.created_at}:${r.email ?? ''}`)}`)} highlightedRows={highlightedRows} />
-          <DataTable title="Request monitoring · latest 150" headers={['When','Method','Endpoint','HTTP','Duration','User ID']} rows={requests.map((r) => [dateTime(r.created_at), r.method, r.path, String(r.status_code), `${r.duration_ms ?? '—'} ms`, r.user_id || 'Anonymous'])} rowIds={requests.map((r) => `requests:${String(r.id ?? `${r.created_at}:${r.path ?? ''}`)}`)} highlightedRows={highlightedRows} />
+          <DataTable title="Audit trail · latest 100" headers={['When','Who','Position','Action','Table','Record reference','Change details']} rows={shownAudit.map((r) => [dateTime(r.created_at), r.actor_name || r.actor_id || 'System', r.actor_position || '—', r.action, r.table_name, r.record_ref || r.record_id, JSON.stringify(r.metadata ?? {}).slice(0, 240)])} rowIds={shownAudit.map((r) => `audit:${String(r.id ?? `${r.created_at}:${r.record_id ?? ''}`)}`)} highlightedRows={highlightedRows} />
+          <DataTable title="Login monitoring · latest 100" headers={['When','Account','Result','Reason']} rows={shownLogins.map((r) => [dateTime(r.created_at), r.email || '—', r.success ? 'Success' : 'Failed', r.failure_reason || '—'])} rowIds={shownLogins.map((r) => `logins:${String(r.id ?? `${r.created_at}:${r.email ?? ''}`)}`)} highlightedRows={highlightedRows} />
+          <DataTable title="Request monitoring · latest 150" headers={['When','Method','Endpoint','HTTP','Duration','User ID']} rows={shownRequests.map((r) => [dateTime(r.created_at), r.method, r.path, String(r.status_code), `${r.duration_ms ?? '—'} ms`, r.user_id || 'Anonymous'])} rowIds={shownRequests.map((r) => `requests:${String(r.id ?? `${r.created_at}:${r.path ?? ''}`)}`)} highlightedRows={highlightedRows} />
           <div className="rounded border border-slate-300 bg-white p-3"><h2 className="mb-2 text-sm font-bold">Rate-limit overview</h2><p className="text-xs text-slate-600">Failed login attempts recorded in the latest 100 login events: <b>{failedLogins.length}</b>.</p><p className="mt-1 text-xs text-slate-600">Failed attempts in the last 15 minutes: <b>{recentFailureCount}</b>.</p><div className="mt-3 max-h-48 overflow-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-100"><tr><th className="p-2">Account</th><th className="p-2">Failures / 15m</th><th className="p-2">Latest attempt</th></tr></thead><tbody>{failureGroups.map(([email, item]) => <tr key={email} className="border-t border-slate-100"><td className="p-2">{email}</td><td className="p-2 font-semibold">{item.count}</td><td className="p-2">{dateTime(item.latest)}</td></tr>)}</tbody></table></div><p className="mt-2 text-[11px] text-slate-500">This is monitoring of recorded attempts. Actual authentication throttling remains enforced by Supabase Auth and the existing login cooldown.</p></div>
         </section>
       </div>

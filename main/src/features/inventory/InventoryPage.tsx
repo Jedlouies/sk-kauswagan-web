@@ -684,7 +684,6 @@ export function InventoryPage({ dashboardPreviewRecordId, dashboardPreviewTableN
       pageHeightMm: 210,
       title: `${record.title} ${record.reference}`,
       afterPrint: () => {
-        window.alert('Print dialog closed successfully. The print request was sent to the browser.');
         void incrementDocumentUsage(record.tableName, record.id, 'print')
           .then(() => setRecords((current) => current.map((item) =>
             item.id === record.id
@@ -749,7 +748,6 @@ export function InventoryPage({ dashboardPreviewRecordId, dashboardPreviewTableN
       pageWidthMm,
       pageHeightMm,
       afterPrint: () => {
-        window.alert('Print dialog closed successfully. The print request was sent to the browser.');
         void incrementDocumentUsage(activeSavedRecord.tableName, activeSavedRecord.id, 'print')
           .then(() => setRecords((current) => current.map((item) =>
             item.id === activeSavedRecord.id

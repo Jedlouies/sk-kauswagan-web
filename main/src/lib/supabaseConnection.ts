@@ -12,24 +12,30 @@ export async function checkSupabaseConnected(): Promise<boolean> {
     return false;
   }
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+  if (!supabaseUrl || !supabaseAnonKey) return false;
 
-    const response = await fetch(`${supabaseUrl}/rest/v1/`, {
-      method: 'HEAD',
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 6000);
+  try {
+    // Use GET instead of HEAD: some gateways/CDN configurations reject HEAD
+    // even while the Supabase REST service is healthy. A 4xx response still
+    // confirms that the gateway answered; only network errors and 5xx mean
+    // the service is unreachable.
+    const response = await fetch(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/`, {
+      method: 'GET',
       headers: {
         apikey: supabaseAnonKey,
         Authorization: `Bearer ${supabaseAnonKey}`,
+        Accept: 'application/openapi+json, application/json',
       },
       cache: 'no-store',
       signal: controller.signal,
     });
-
-    window.clearTimeout(timeoutId);
-    return response.status >= 200 && response.status < 500;
+    return response.status < 500;
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 

@@ -36,9 +36,10 @@ async function waitForPrintImages(printWindow: Window): Promise<void> {
  * One image equals one physical sheet, so browser pagination cannot split rows
  * or add a nearly-empty extra page.
  *
- * NOTE: Browser afterprint fires both after a print job is submitted and when
- * the print preview is simply closed/cancelled. The web platform exposes no
- * print-success / print-cancel result.
+ * NOTE: Browsers expose no print-success / print-cancel result: `afterprint`
+ * fires both after a job is submitted and when the dialog is cancelled. So
+ * once the dialog closes we ask the user to confirm, and `afterPrint` (used by
+ * the callers to increment the print counter) only runs when they confirm.
  */
 export async function printPreviewPages({
   pages: providedPages,
@@ -81,6 +82,8 @@ export async function printPreviewPages({
 
   let finished = false;
   let timeoutId: number | undefined;
+  let parentAfterPrint: (() => void) | null = null;
+  let resolveFinished: (() => void) | null = null;
 
   const pageMarkup = pages.map((page, index) => `
     <section class="print-page" aria-label="Page ${index + 1}">
@@ -151,8 +154,17 @@ export async function printPreviewPages({
     if (finished) return;
     finished = true;
     if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    if (parentAfterPrint) window.removeEventListener('afterprint', parentAfterPrint);
+    let printed = false;
     try {
-      afterPrint?.();
+      printed = window.confirm(
+        'Does the printing successful?'
+      );
+    } catch {
+      printed = false;
+    }
+    try {
+      if (printed) afterPrint?.();
     } finally {
       window.setTimeout(() => {
         printFrame.remove();
@@ -165,6 +177,13 @@ export async function printPreviewPages({
       complete();
       resolve();
     }, { once: true });
+    // Some browsers fire afterprint on the top window instead of the iframe.
+    parentAfterPrint = () => {
+      complete();
+      resolve();
+    };
+    window.addEventListener('afterprint', parentAfterPrint, { once: true });
+    resolveFinished = resolve;
 
     timeoutId = window.setTimeout(() => {
       if (finished) return;
@@ -185,7 +204,17 @@ export async function printPreviewPages({
     printWindow.focus();
     onPrint?.();
     // Invoke the native dialog from the iframe without opening another tab.
+    const printStartedAt = Date.now();
     printWindow.print();
+    // Desktop browsers block inside print() until the dialog closes. If
+    // afterprint never arrived, treat that blocking return as "dialog closed".
+    if (Date.now() - printStartedAt > 300) {
+      window.setTimeout(() => {
+        if (finished) return;
+        complete();
+        resolveFinished?.();
+      }, 600);
+    }
 
     await printFinished;
   } catch (error) {
